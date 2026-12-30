@@ -5,7 +5,7 @@ use std::{hint::black_box, time::Instant};
 
 // Match the engine profile and materialize the triangles that fbx-rs
 // makes during load. The two scene layouts still differ.
-fn converted(b: &[u8]) -> Result<(ufbx::SceneRoot, Vec<Vec<u32>>), ufbx::Error> {
+fn converted(b: &[u8]) -> (ufbx::SceneRoot, Vec<Vec<u32>>) {
     let axes = ufbx::axes_right_handed_y_up();
     let opts = ufbx::LoadOpts {
         generate_missing_normals: true,
@@ -21,7 +21,7 @@ fn converted(b: &[u8]) -> Result<(ufbx::SceneRoot, Vec<Vec<u32>>), ufbx::Error> 
         handedness_conversion_axis: ufbx::MirrorAxis::Z,
         ..Default::default()
     };
-    let s = ufbx::load_memory(b, opts)?;
+    let s = ufbx::load_memory(b, opts).unwrap();
     let indices = s
         .meshes
         .iter()
@@ -35,14 +35,14 @@ fn converted(b: &[u8]) -> Result<(ufbx::SceneRoot, Vec<Vec<u32>>), ufbx::Error> 
             dst
         })
         .collect();
-    Ok((s, indices))
+    (s, indices)
 }
 
 fn verify(bytes: &[u8]) {
     let simple = ufbx::load_memory(bytes, Default::default()).unwrap();
     assert!(!simple.meshes[0].vertex_normal.exists);
     let rust = fbx_rs::load(bytes, &Default::default()).unwrap();
-    let (reference, triangles) = converted(bytes).unwrap();
+    let (reference, triangles) = converted(bytes);
     let m = &rust.meshes()[0];
     let other = &reference.meshes[0];
     assert!(m.generated_normals());
@@ -100,7 +100,7 @@ fn main() {
                     )
                     .unwrap()
                 }),
-                _ => timed(|| converted(b).unwrap()),
+                _ => timed(|| converted(b)),
             };
             if round > 0 {
                 println!("{},{round},{slot},{ns}", names[i]);
