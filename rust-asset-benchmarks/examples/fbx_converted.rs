@@ -1,11 +1,13 @@
-//! Compare one in-memory fixture under four load configurations.
+//! Compare the generated grid or a local FBX under four load configurations.
 #[path = "../src/fixture.rs"]
 mod fixture;
 use std::{hint::black_box, time::Instant};
 
 // Match the engine profile and materialize the triangles that fbx-rs
 // makes during load. The two scene layouts still differ.
-fn converted(b: &[u8]) -> (ufbx::SceneRoot, Vec<Vec<u32>>) {
+type Converted = (ufbx::SceneRoot, Vec<Vec<u32>>);
+
+fn converted(b: &[u8]) -> Result<Converted, ufbx::Error> {
     let axes = ufbx::axes_right_handed_y_up();
     let opts = ufbx::LoadOpts {
         generate_missing_normals: true,
@@ -21,7 +23,7 @@ fn converted(b: &[u8]) -> (ufbx::SceneRoot, Vec<Vec<u32>>) {
         handedness_conversion_axis: ufbx::MirrorAxis::Z,
         ..Default::default()
     };
-    let s = ufbx::load_memory(b, opts).unwrap();
+    let s = ufbx::load_memory(b, opts)?;
     let indices = s
         .meshes
         .iter()
@@ -35,14 +37,14 @@ fn converted(b: &[u8]) -> (ufbx::SceneRoot, Vec<Vec<u32>>) {
             dst
         })
         .collect();
-    (s, indices)
+    Ok((s, indices))
 }
 
 fn verify(bytes: &[u8]) {
     let simple = ufbx::load_memory(bytes, Default::default()).unwrap();
     assert!(!simple.meshes[0].vertex_normal.exists);
     let rust = fbx_rs::load(bytes, &Default::default()).unwrap();
-    let (reference, triangles) = converted(bytes);
+    let (reference, triangles) = converted(bytes).unwrap();
     let m = &rust.meshes()[0];
     let other = &reference.meshes[0];
     assert!(m.generated_normals());
@@ -76,10 +78,51 @@ fn timed<T>(f: impl FnOnce() -> T) -> u128 {
     elapsed
 }
 
-fn main() {
-    let data = fixture::fbx();
-    let bytes = data.as_bytes();
-    verify(bytes);
+fn verify_scene(bytes: &[u8]) -> Result<(), String> {
+    let rust = fbx_rs::load(bytes, &Default::default())
+        .map_err(|e| format!("fbx-rs could not load this file: {e:?}"))?;
+    let (other, triangles) =
+        converted(bytes).map_err(|e| format!("ufbx could not load this file: {e:?}"))?;
+    let counts = [
+        rust.meshes().len(),
+        rust.meshes().iter().map(|m| m.triangles().len()).sum(),
+        rust.skin_clusters().len(),
+        rust.animation_stacks().len(),
+        rust.animation_curves().len(),
+    ];
+    let reference = [
+        other.meshes.len(),
+        triangles.iter().map(Vec::len).sum(),
+        other.skin_clusters.len(),
+        other.anim_stacks.len(),
+        other.anim_curves.len(),
+    ];
+    eprintln!(
+        "{} bytes. Counts are meshes, triangle indices, skin clusters, stacks, curves.",
+        bytes.len()
+    );
+    eprintln!("fbx-rs {counts:?}, converted ufbx {reference:?}");
+    if counts != reference {
+        return Err("Output counts differ. Inspect the scenes before comparing speed.".into());
+    }
+    Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let data = if let Some(path) = args.next() {
+        if args.next().is_some() {
+            return Err("Pass one FBX file per run.".into());
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        verify_scene(&bytes)?;
+        bytes
+    } else {
+        let bytes = fixture::fbx().into_bytes();
+        verify(&bytes);
+        bytes
+    };
+    let bytes = data.as_slice();
     let names = ["fbx_rs", "ufbx", "ufbx_normals", "ufbx_converted"];
     println!("case,round,order,ns");
     let mut timings = [[0u128; 8]; 4];
@@ -100,7 +143,7 @@ fn main() {
                     )
                     .unwrap()
                 }),
-                _ => timed(|| converted(b)),
+                _ => timed(|| converted(b).unwrap()),
             };
             if round > 0 {
                 println!("{},{round},{slot},{ns}", names[i]);
@@ -112,4 +155,5 @@ fn main() {
         t.sort_unstable();
         eprintln!("{} median {:.3} ms", name, (t[3] + t[4]) as f64 / 2e6);
     }
+    Ok(())
 }
