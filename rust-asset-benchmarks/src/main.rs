@@ -52,7 +52,7 @@ fn mesh() {
         options: Default::default(),
     };
     let quality = |out: &Vec<u32>| {
-        assert!(!out.is_empty() && out.len() % 3 == 0);
+        assert!(!out.is_empty() && out.len().is_multiple_of(3));
         let q = measure_lod_quality(
             LodQualityMesh::new(&ix, pos),
             LodQualityMesh::new(out, pos),
@@ -97,7 +97,9 @@ fn heightfield() {
     let input = TriMesh {
         vertices: p.iter().copied().map(Into::into).collect(),
         indices: ix
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|v| [v[0], v[1], v[2]].into())
             .collect(),
         area_types: vec![AreaType::DEFAULT_WALKABLE; areas.len()],
@@ -199,10 +201,10 @@ fn bc7(masked: bool, slow: bool) {
     let inspect = |bytes: &Vec<u8>| {
         assert_eq!(bytes.len(), N * N);
         let (mut sse, mut flips) = (0i64, 0);
-        for (i, block) in bytes.chunks_exact(16).enumerate() {
+        for (i, block) in bytes.as_chunks::<16>().0.iter().enumerate() {
             let mut decoded = [0; 64];
             bcdec_rs::bc7(block, &mut decoded, 16);
-            for (j, pixel) in decoded.chunks_exact(4).enumerate() {
+            for (j, pixel) in decoded.as_chunks::<4>().0.iter().enumerate() {
                 let k = ((i / (N / 4) * 4 + j / 4) * N + i % (N / 4) * 4 + j % 4) * 4;
                 for c in 0..4 {
                     sse += (i64::from(pixel[c]) - i64::from(rgba[k + c])).pow(2);
