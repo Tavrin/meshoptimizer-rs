@@ -7,7 +7,7 @@ use std::{hint::black_box, time::Instant};
 // makes during load. The two scene layouts still differ.
 type Converted = (ufbx::SceneRoot, Vec<Vec<u32>>);
 
-fn converted(b: &[u8]) -> Result<Converted, ufbx::Error> {
+fn converted(b: &[u8]) -> Result<Converted, String> {
     let axes = ufbx::axes_right_handed_y_up();
     let opts = ufbx::LoadOpts {
         generate_missing_normals: true,
@@ -23,7 +23,8 @@ fn converted(b: &[u8]) -> Result<Converted, ufbx::Error> {
         handedness_conversion_axis: ufbx::MirrorAxis::Z,
         ..Default::default()
     };
-    let s = ufbx::load_memory(b, opts)?;
+    let s =
+        ufbx::load_memory(b, opts).map_err(|e| format!("ufbx could not load this file: {e:?}"))?;
     let indices = s
         .meshes
         .iter()
@@ -81,8 +82,7 @@ fn timed<T>(f: impl FnOnce() -> T) -> u128 {
 fn verify_scene(bytes: &[u8]) -> Result<(), String> {
     let rust = fbx_rs::load(bytes, &Default::default())
         .map_err(|e| format!("fbx-rs could not load this file: {e:?}"))?;
-    let (other, triangles) =
-        converted(bytes).map_err(|e| format!("ufbx could not load this file: {e:?}"))?;
+    let (other, triangles) = converted(bytes)?;
     let counts = [
         rust.meshes().len(),
         rust.meshes().iter().map(|m| m.triangles().len()).sum(),
