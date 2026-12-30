@@ -7,7 +7,7 @@ Compare four pairs of published crates on generated data, or start with a runnab
 ## What the sample shows
 
 - Both terrain simplifiers produced 4,608 triangles and the same sampled errors to eight decimal places. Their timing ranges overlap. The two heightfield rasterizers also finished close together.
-- For the 97,981-byte ASCII scene, `ufbx` took 0.639 ms at the median and `fbx-rs` took 6.235 ms. Both returned the expected mesh, vertex and face counts.
+- On the 97,981-byte ASCII grid, default `ufbx` took 0.639 ms and `fbx-rs` took 6.235 ms. The grid has no normals. Only `fbx-rs` generated them by default. [Including that work changes the ranking](#fbx-with-generated-normals).
 - On opaque blocks at the fast settings, `texture-compressor` took 1.907 ms versus 10.814 ms for `intel_tex_2`. The latter had lower decoded error. On varying alpha, the fastest settings changed 155 and 108 threshold decisions respectively. Check both speed and fidelity when choosing an encoder.
 
 ## Reproduce the comparison
@@ -21,6 +21,30 @@ python3 summarize.py < local.csv
 ```
 
 The driver generates inputs in memory. Each pair has an untimed warm-up followed by nine observations per crate with alternating order. Each timing covers one call through return, including allocations inside the call. Input generation and input layout conversion, output inspection, decoding and freeing the returned object happen outside the timer. The two sides use their normal public APIs. Results include all observations. The Python script rejects incomplete runs and changes in the reported output metrics. To regenerate the checked-in table, run `python3 summarize.py < samples.csv`.
+
+## FBX with generated normals
+
+For an importer that needs triangle indices and normals, time the work needed to produce both. This follow-up uses the same generated FBX 7.4 grid with the same published dependencies. It compares four settings in one run. The [ufbx Rust package](https://github.com/ufbx/ufbx-rust) calls the native [ufbx C library](https://github.com/ufbx/ufbx).
+
+| Loader and settings | Median load |
+|---|---:|
+| `fbx-rs 0.1.4` defaults, including normals and triangles | 5.301 ms |
+| `ufbx 0.11.5` defaults, normals absent | 0.477 ms |
+| `ufbx` with missing normals generated | 6.836 ms |
+| `ufbx` with normals, space conversion and triangulation | 7.040 ms |
+
+The converted run targets metres, right-handed Y-up coordinates and compensated inheritance. It writes all triangle indices before stopping the timer. The driver verified identical triangle indices, normal indices and 13,824 normal values with a maximum component difference of zero. The public scene representations still differ. The grid has no skinning or animation.
+
+[32 timings](fbx-converted.csv) · [Measured source](https://github.com/Tavrin/meshoptimizer-rs/blob/84b198a25dd2b36cf9f8f4e100d18c171c935f7e/rust-asset-benchmarks/examples/fbx_converted.rs) · [Current driver](examples/fbx_converted.rs)
+
+Run one untimed warm-up and eight timed loads per setting. Each setting occupies each position twice. Input preparation, output checks and scene destruction happen outside the timer. Times vary across runs on the shared machine. Compare rows within a run.
+
+```sh
+cargo run --locked --offline --release -p rust-asset-benchmarks --example fbx_converted > grid.csv
+cargo run --locked --offline --release -p rust-asset-benchmarks --example fbx_converted -- model.fbx > rig.csv
+```
+
+The optional file argument reads one local file into memory. For that mode the driver checks counts of meshes, triangle indices, skin clusters, animation stacks and curves before timing. A failed import or a count mismatch stops the comparison. Matching counts do not guarantee matching poses or identical geometry. Check those separately on assets you use.
 
 ## How to read each workload
 
