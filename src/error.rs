@@ -4,7 +4,7 @@ use core::fmt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// A triangle list does not contain a multiple of three indices.
+    /// A triangle list has an incomplete face or violates required topology.
     InvalidTopology,
     /// An index does not identify a supplied vertex.
     IndexOutOfBounds,

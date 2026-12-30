@@ -231,6 +231,17 @@ pub use repair::{
     TopologyRepairGeneric, WeldPolicy, WeldReport, WeldedVertices,
 };
 
+mod closed;
+#[cfg(feature = "intersection-guard")]
+pub use closed::{
+    measure_spans, repair_closed_intersections, simplify_closed_guarded, simplify_solid,
+    simplify_solid_with_probes, IntersectionRepair, SolidOptions, SpanKind, SpanMeasurement,
+    SpanProbe,
+};
+pub use closed::{
+    simplify_closed, simplify_closed_with_kernel, ClosedMesh, ClosedReport, ClosedStop,
+};
+
 mod character;
 pub use character::{
     build_character_lod_chain, simplify_character, CharacterInputs, CharacterLodChain,

@@ -1,16 +1,21 @@
 # Migrating from meshopt
 
-This guide maps `meshopt` 0.7.0 to `meshoptimizer-rs` 0.2.17 (`meshoptimizer_rs` in Rust).
+The API table maps `meshopt` 0.7.0 to `meshoptimizer-rs` 0.2.17
+(`meshoptimizer_rs` in Rust). It records the version used for that comparison.
+For closed-surface reduction in the development checkout, see the
+[closed mesh recipes](USING.md#closed-indexed-surfaces). These Rust extensions
+have no corresponding `meshopt` call.
+
 Change the Cargo dependency to `meshoptimizer-rs = "0.2"`. Both crates produce the same output: `meshopt` 0.7.0 wraps
 meshoptimizer 1.3, and this crate is a byte-identical Rust port of it.
 
-0.2.16 adds `weld_vertices`, `orient_faces` and `fill_holes` for opt-in repair; see the [repair recipe](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes).
-With `parallel` + `clusterlod`, `clusterlod::build_parallel` processes groups within one mesh; see the [parallel recipe](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#parallel-groups-within-one-cluster-lod-mesh).
-`codec::IndexSequenceDecoder` accepts arriving chunks; keep output provisional until `finish()` succeeds, as in the [streaming recipe](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#streaming-index-sequences).
+0.2.16 adds `weld_vertices`, `orient_faces` and `fill_holes` for opt-in repair; see the [repair recipe](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes).
+With `parallel` + `clusterlod`, `clusterlod::build_parallel` processes groups within one mesh; see the [parallel recipe](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#parallel-groups-within-one-cluster-lod-mesh).
+`codec::IndexSequenceDecoder` accepts arriving chunks; keep output provisional until `finish()` succeeds, as in the [streaming recipe](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#streaming-index-sequences).
 
-0.2.17 adds, none of them in `meshopt`: `_generic` functions that take `u16` or `u32` indices (see [16-bit indices](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#16-bit-vertex-indices)),
-so 16-bit index buffers need no conversion first; `codec::VertexBufferDecoder` and `codec::IndexBufferDecoder` for chunked decoding with fixed storage ([recipe](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#incremental-vertex-and-triangle-decoding));
-and `process_mesh`, which runs welding, LODs and cache, overdraw and fetch optimization in one call ([recipe](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#one-call-asset-pipeline)).
+0.2.17 adds, none of them in `meshopt`: `_generic` functions that take `u16` or `u32` indices (see [16-bit indices](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#16-bit-vertex-indices)),
+so 16-bit index buffers need no conversion first; `codec::VertexBufferDecoder` and `codec::IndexBufferDecoder` for chunked decoding with fixed storage ([recipe](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#incremental-vertex-and-triangle-decoding));
+and `process_mesh`, which runs welding, LODs and cache, overdraw and fetch optimization in one call ([recipe](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#one-call-asset-pipeline)).
 `remove_hidden_triangles`, `simplify_character`, `measure_lod_quality` and `clusterlod::dag_format` are opt-in extensions listed in the README.
 
 ## API map
@@ -19,7 +24,7 @@ The table covers every public item of `meshopt` 0.7.0, including its raw `ffi` m
 left are relative to `meshopt`, names on the right to `meshoptimizer_rs`. Where a row lists several items separated
 by semicolons, they map in order. Raw `ffi` functions map to checked Rust functions; this crate has no C ABI.
 `_decoder` variants map to the plain function: decode your positions into a slice first. `clusterlod::` items
-need the `clusterlod` feature. See the [rustdoc](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/) for
+need the `clusterlod` feature. See the [rustdoc](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/) for
 signatures.
 
 | meshopt 0.7.0 | meshoptimizer-rs 0.2.17 equivalent or reason |

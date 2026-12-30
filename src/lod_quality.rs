@@ -682,7 +682,7 @@ struct Hit {
 }
 // The minimum is on an edge or the orthogonal projection onto the face.
 // Edge fallback also handles collinear and point triangles without division by zero.
-fn closest(t: [V; 3], p: V) -> (f64, V) {
+pub(crate) fn closest(t: [V; 3], p: V) -> (f64, V) {
     let mut best = (f64::INFINITY, [1.0, 0.0, 0.0]);
     for (a, b) in [(0, 1), (1, 2), (2, 0)] {
         let edge = sub(t[b], t[a]);

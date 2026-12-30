@@ -14,6 +14,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Refit the contact tree between passes, visit unordered input pairs once
+  and reject separated triangle projections before the full contact test.
+- Measure and protect selected wall and gap widths with `measure_spans` and
+  `simplify_solid_with_probes`. See the `solid_probes` example.
+- Audit and attempt bounded local diagonal flips on closed meshes with
+  `repair_closed_intersections`. Report original and remaining contact pairs.
+- Rank constrained collapses using volume and travel estimates in each
+  direction while enforcing hard limits on accepted changes.
+- Add `simplify_solid` and `SolidOptions` for per-shell volume budgets,
+  cumulative vertex travel limits, locked features and preserving known
+  intersections. Both guarded modes share tree walks across replacement
+  faces and check for overlap at a shared corner using orientation signs.
+  Work counts can change at the same workspace limits.
+- Add `simplify_closed_guarded` behind the optional `intersection-guard`
+  feature. It checks contacts on the input and during reduction. The
+  separate `simplify_closed_with_kernel` accepts a known interior point
+  for star-shaped shells.
+- Add `simplify_closed` for consistently wound closed indexed triangle manifolds.
+  It retains input endpoints, checks live vertex links and local orientation,
+  and reports achieved count, estimated error, rejections and the stop reason.
+  Self-intersections remain possible. Existing simplification paths are unchanged.
+- Add runnable glTF, render LOD and topology examples and restore the guide's
+  16-bit vertex index section link.
+
 ## [0.2.20] - 2026-11-21
 
 ### Added
