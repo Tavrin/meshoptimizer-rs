@@ -1,0 +1,18 @@
+[package]
+name = "rust-asset-benchmarks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+meshoptimizer-rs = "=0.2.20"
+meshopt = "=0.7.0"
+texture-compressor = "=0.2.4"
+intel_tex_2 = "=0.5.0"
+bcdec_rs = "=0.2.1"
+fbx-rs = "=0.1.4"
+ufbx = "=0.11.5"
+navmesh-rs = "=0.2.6"
+rerecast = "=1.0.0"

@@ -1,0 +1,21 @@
+[package]
+name = "asset-recipes"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+meshoptimizer-rs = "=0.2.20"
+texture-compressor = "=0.2.4"
+gltf = { version = "=1.4.1", default-features = false, features = ["utils"] }
+bevy_mesh = { version = "=0.20.1", default-features = false, optional = true }
+bevy_asset = { version = "=0.20.1", default-features = false, optional = true }
+
+[features]
+bevy = ["dep:bevy_mesh", "dep:bevy_asset"]
+
+[[example]]
+name = "bevy"
+required-features = ["bevy"]
