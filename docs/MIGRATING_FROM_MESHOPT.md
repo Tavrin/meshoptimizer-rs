@@ -2,7 +2,7 @@
 
 The API table maps `meshopt` 0.7.0 to `meshoptimizer-rs` 0.2.17
 (`meshoptimizer_rs` in Rust). It records the version used for that comparison.
-For closed-surface reduction in the development checkout, see the
+For closed-surface reduction in 0.2.21, see the
 [closed mesh recipes](USING.md#closed-indexed-surfaces). These Rust extensions
 have no corresponding `meshopt` call.
 

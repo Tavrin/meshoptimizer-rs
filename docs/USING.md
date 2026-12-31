@@ -184,7 +184,7 @@ Use `SimplifyOptions::from_bits` to validate raw options (`UnknownFlags` on reje
 
 ## Closed indexed surfaces
 
-These Rust extensions are under development after 0.2.20.
+Version 0.2.21 adds these Rust extensions for closed, indexed surfaces.
 
 | Input and goal | Function | Extra argument or feature |
 |---|---|---|
@@ -266,8 +266,12 @@ triangle count. STL triangle soup needs explicit indexing first. Decide
 which positions really belong together before welding.
 
 From a local copy, run `cargo test -p meshoptimizer-rs --features intersection-guard --test closed`.
-In a separate project, point the dependency at this checkout and enable
-`features = ["intersection-guard"]`.
+To enable contact checks and scan reconstruction in another project, add
+
+```toml
+[dependencies]
+meshoptimizer-rs = { version = "0.2.21", features = ["intersection-guard"] }
+```
 
 ```rust
 # #[cfg(feature = "intersection-guard")]

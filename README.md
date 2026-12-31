@@ -6,13 +6,13 @@
 [![License: MIT](https://img.shields.io/crates/l/meshoptimizer-rs)](https://github.com/Tavrin/meshoptimizer-rs/blob/main/LICENSE)
 [![MSRV: 1.88](https://img.shields.io/badge/MSRV-1.88-blue)](https://github.com/Tavrin/meshoptimizer-rs/blob/main/Cargo.toml)
 
-Build render LODs, decode compressed glTF buffers and generate meshlets in
-pure Rust. `meshoptimizer-rs` ports [meshoptimizer](https://github.com/zeux/meshoptimizer)
+Build render LODs, decode compressed glTF buffers, generate meshlets and
+repair closed surfaces in pure Rust. `meshoptimizer-rs` ports [meshoptimizer](https://github.com/zeux/meshoptimizer)
 1.3 to native and WebAssembly targets, including `no_std` with `alloc`.
 
 ```toml
 [dependencies]
-meshoptimizer-rs = "0.2"
+meshoptimizer-rs = "0.2.21"
 ```
 
 The minimum Rust version is 1.88. The library name is `meshoptimizer_rs`.
@@ -26,20 +26,22 @@ The minimum Rust version is 1.88. The library name is `meshoptimizer_rs`.
 | Simplify a skinned character with morph targets | [`build_character_lod_chain`](examples/character_lods.rs) | Core |
 | Check boundaries and non-manifold vertices | [`analyze_mesh`](#check-topology-before-reducing-a-mesh) | Core |
 | Build meshlets or a cluster hierarchy | [`build_meshlets`](#meshlets-and-bounds) or [`clusterlod`](#cluster-lod-dag) | Core for meshlets, `clusterlod` for the hierarchy |
-| Compare simplification, volume and clearances in a browser | [Generate the offline fit check](docs/USING.md#compare-manufacturing-settings-offline) | `std`, `intersection-guard` · unreleased |
-| Find thin walls and narrow gaps, then preserve selected widths | [Hollow tube example](examples/solid_probes.rs) with `suggest_span_probes` and `simplify_solid_with_probes` | `intersection-guard` · unreleased |
+| Compare simplification, volume and clearances in a browser | [Generate the offline fit check](docs/USING.md#compare-manufacturing-settings-offline) | `std`, `intersection-guard` |
+| Find thin walls and narrow gaps, then preserve selected widths | [Hollow tube example](examples/solid_probes.rs) with `suggest_span_probes` and `simplify_solid_with_probes` | `intersection-guard` |
 | Measure contact protection on your STL parts | [Timing example](docs/PERFORMANCE.md#contact-protection-on-stl-parts) | `std` + `intersection-guard` |
-| Rebuild a non-manifold scan with explicit face removal limits | [`reconstruct_scan`](docs/USING.md#reconstructing-non-manifold-scans) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
-| Keep scan components together, preserve extents and check wall thickness | [`reconstruct_scan_preserving`](docs/USING.md#preserving-scan-connectivity-and-dimensions) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
-| Reconnect fragments of one scanned object and recover missing extrema | [`reconstruct_fragmented_scan`](docs/USING.md#repairing-fragments-of-one-object) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
-| Recover original scan triangles and measure surface deviation | [`reconstruct_scan_with_detail`](docs/USING.md#recovering-scan-detail) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
+| Rebuild a non-manifold scan with explicit face removal limits | [`reconstruct_scan`](docs/USING.md#reconstructing-non-manifold-scans) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` |
+| Keep scan components together, preserve extents and check wall thickness | [`reconstruct_scan_preserving`](docs/USING.md#preserving-scan-connectivity-and-dimensions) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` |
+| Reconnect fragments of one scanned object and recover missing extrema | [`reconstruct_fragmented_scan`](docs/USING.md#repairing-fragments-of-one-object) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` |
+| Recover original scan triangles and measure surface deviation | [`reconstruct_scan_with_detail`](docs/USING.md#recovering-scan-detail) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` |
 | Cap uneven scan boundaries and validate a solid | [`close_scan_holes`](docs/USING.md#closing-uneven-scan-boundaries) | `intersection-guard` |
-| Audit intersections and repair a closed mesh | [Repair example](examples/repair_contacts.rs) with [diagonal flips and optional vertex motion](docs/USING.md#audit-and-repair-existing-intersections) | `intersection-guard` · unreleased |
-| Pin wall faces and bound volume change per shell | [`simplify_solid`](docs/USING.md#protecting-dimensions-and-existing-contacts) | `intersection-guard` · unreleased |
-| Reduce a closed, concave CAD or STL mesh after indexing | [`simplify_closed_guarded`](docs/USING.md#checking-contacts-on-concave-parts) | `intersection-guard` · unreleased |
+| Audit intersections and repair a closed mesh | [Repair example](examples/repair_contacts.rs) with [diagonal flips and optional vertex motion](docs/USING.md#audit-and-repair-existing-intersections) | `intersection-guard` |
+| Pin wall faces and bound volume change per shell | [`simplify_solid`](docs/USING.md#protecting-dimensions-and-existing-contacts) | `intersection-guard` |
+| Reduce a closed, concave CAD or STL mesh after indexing | [`simplify_closed_guarded`](docs/USING.md#checking-contacts-on-concave-parts) | `intersection-guard` |
 
-Core calls work with default features disabled. The closed-surface APIs and
-`intersection-guard` are available in this checkout, after the 0.2.20 release.
+Core calls work with default features disabled. Version 0.2.21 adds
+[`simplify_closed`](docs/USING.md#closed-indexed-surfaces) for closed indexed
+meshes. Enable `intersection-guard` for contact checks, wall measurements and
+[scan reconstruction](docs/USING.md#reconstructing-non-manifold-scans).
 See the [integration index](https://github.com/Tavrin/meshoptimizer-rs/blob/main/llms.txt)
 for API names, examples and checks. Run the [Bevy and glTF examples](https://github.com/Tavrin/meshoptimizer-rs/tree/d7ee09de1d6e965130d629cec12b1ab9066eeceb/rust-asset-benchmarks/integrations)
 or reproduce the [published 0.2.20 terrain comparison](https://github.com/Tavrin/meshoptimizer-rs/tree/d7ee09de1d6e965130d629cec12b1ab9066eeceb/rust-asset-benchmarks).
@@ -307,7 +309,7 @@ These opt-in APIs extend C++ meshoptimizer.
 | `parallel` | no | Rayon batch APIs, parallel vertex encode and decode and spatial meshlets for one large mesh and, with `clusterlod`, parallel groups within one mesh; enables `std`. |
 | `clusterlod` | no | The `clusterlod` module, a port of upstream `demo/clusterlod.h`. |
 | `experimental` | no | Upstream experimental functions, including normal generation and remeshing. |
-| `intersection-guard` | no | Unreleased. Closed simplification with triangle contact checks using adaptive predicates from `robust`. |
+| `intersection-guard` | no | Closed simplification, contact checks and scan repair using adaptive predicates from `robust`. |
 
 For `no_std`, set `default-features = false`; an allocator is required. Without `simd` the crate
 contains no `unsafe` code. Cargo feature unification applies: if another dependency enables

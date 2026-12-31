@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'ci/solid-guards']
+    branches: [main, 'ci/solid-guards', 'release/0.2.21']
   pull_request:
   workflow_dispatch:
 
@@ -29,9 +29,10 @@ jobs:
       - run: cargo test --locked
       - run: cargo test --locked --all-features
       - run: cargo run --locked --features intersection-guard --example solid_probes
+      - run: cargo run --locked --features intersection-guard --example reconstruct_scan
       - run: cargo run --locked --features intersection-guard --example repair_contacts
       - run: cargo run --locked --features intersection-guard --example manufacturing_playground > bushing.html
-      - run: cargo test --locked --no-default-features --features intersection-guard --test manufacturing --test dimensions
+      - run: cargo test --locked --no-default-features --features intersection-guard --test manufacturing --test dimensions --test scan_contacts --test scan_support
       - run: cargo test --locked --no-default-features
       - run: cargo build --locked --no-default-features
 
@@ -72,6 +73,7 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - run: cargo build --locked --target wasm32-unknown-unknown --no-default-features
+      - run: cargo build --locked --target wasm32-unknown-unknown --no-default-features --features intersection-guard
 
   msrv:
     runs-on: ubuntu-latest
