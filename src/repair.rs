@@ -5,6 +5,15 @@ use crate::workspace::{checked_bytes, Work};
 use crate::{Error, Positions, Workspace};
 use alloc::vec::Vec;
 
+#[cfg(feature = "intersection-guard")]
+mod reconstruct;
+#[cfg(feature = "intersection-guard")]
+pub use reconstruct::{
+    reconstruct_fragmented_scan, reconstruct_scan, reconstruct_scan_preserving,
+    reconstruct_scan_with_detail, DetailedScan, PreservedScan, ReconstructedScan, ScanConstraints,
+    ScanRepairOptions,
+};
+
 const NONE: u32 = u32::MAX;
 
 /// Explicit seam policy for welding; not in C++ meshoptimizer.
@@ -586,21 +595,78 @@ pub fn fill_holes_generic<I: crate::Index>(
     workspace: &mut Workspace,
 ) -> Result<FilledMeshGeneric<I>, Error> {
     I::with_input(indices, workspace, |indices, workspace| {
-        fill_holes_u32(indices, positions, max_edges, workspace)
+        fill_holes_u32(indices, positions, max_edges, None, workspace)
             .and_then(|value| crate::index::Convert::<I>::convert(value, workspace))
     })
+}
+
+/// Close every opening of a scanned surface and validate the resulting solid.
+///
+/// Like [`fill_holes`], this preserves the original vertices and appends
+/// triangles. Each boundary must project to a simple polygon and have at
+/// most `max_edges` edges. `max_relative_deviation` bounds the distance
+/// from the plane through the lowest-index vertex, perpendicular to the
+/// loop's area normal, as a fraction of its largest axis extent. For example
+/// `0.05` permits five percent. Positive tolerances use `f64` distances.
+/// At zero, adaptive orientation predicates require exact coplanarity
+/// of the stored positions. Projection and triangulation still use `f64`.
+/// Use this only when all openings are unwanted. A triangulated cap does
+/// not reconstruct the missing surface.
+///
+/// # Errors
+/// Returns [`Error::InvalidParameter`] for a deviation outside [0, 1],
+/// [`Error::InvalidTopology`] if any loop stays open or the result fails
+/// the closed-manifold or contact checks of [`crate::simplify_closed_guarded`],
+/// and propagates the numerical and resource errors of both passes.
+/// Both passes share the same workspace budget. No partial mesh is returned.
+#[cfg(feature = "intersection-guard")]
+pub fn close_scan_holes(
+    indices: &[u32],
+    positions: Positions<'_>,
+    max_edges: usize,
+    max_relative_deviation: f64,
+    workspace: &mut Workspace,
+) -> Result<FilledMesh, Error> {
+    fill_holes_u32(
+        indices,
+        positions,
+        max_edges,
+        Some(max_relative_deviation),
+        workspace,
+    )
+    .map(Into::into)
 }
 
 fn fill_holes_u32(
     indices: &[u32],
     positions: Positions<'_>,
     max_edges: usize,
+    scan_limit: Option<f64>,
     workspace: &mut Workspace,
 ) -> Result<FilledMeshGeneric, Error> {
     let mut work = workspace.begin();
     let result = (|| {
         let mut budget = Budget::new(workspace);
-        let (added, report) = fill_plan(indices, positions, max_edges, &mut budget, &mut work)?;
+        let tolerance = scan_limit.unwrap_or(1e-6);
+        if !(0.0..=1.0).contains(&tolerance) {
+            return Err(Error::InvalidParameter);
+        }
+        let (added, report) = fill_plan(
+            indices,
+            positions,
+            max_edges,
+            tolerance,
+            false,
+            &mut budget,
+            &mut work,
+        )?;
+        if scan_limit.is_some()
+            && !(report.non_simple.is_empty()
+                && report.ambiguous.is_empty()
+                && report.too_large.is_empty())
+        {
+            return Err(Error::InvalidTopology);
+        }
         let n = indices
             .len()
             .checked_add(added.len())
@@ -609,6 +675,11 @@ fn fill_holes_u32(
         let mut out = budget.reserved(n)?;
         out.extend_from_slice(indices);
         out.extend_from_slice(&added);
+        #[cfg(feature = "intersection-guard")]
+        if scan_limit.is_some() {
+            budget.release(added);
+            crate::closed::check_scan(&out, positions, &mut budget, &mut work)?;
+        }
         Ok(FilledMeshGeneric {
             indices: out,
             report,
@@ -661,6 +732,8 @@ fn fill_holes_into_u32(
             indices,
             positions,
             max_edges,
+            1e-6,
+            false,
             &mut Budget::new(workspace),
             &mut work,
         )?;
@@ -702,6 +775,8 @@ fn fill_plan(
     indices: &[u32],
     positions: Positions<'_>,
     max_edges: usize,
+    tolerance: f64,
+    spatial: bool,
     budget: &mut Budget<'_>,
     work: &mut Work,
 ) -> Result<(Vec<u32>, FillHolesReport), Error> {
@@ -730,6 +805,12 @@ fn fill_plan(
         }
     }
     mark_disconnected_fans(&edges, indices, &mut bad_vertices, budget, work)?;
+    let chords = if spatial {
+        Some(edges)
+    } else {
+        budget.release(edges);
+        None
+    };
     work.add(sort_work(bad_vertices.len())?)?;
     bad_vertices.sort_unstable();
     let b = boundary.len();
@@ -819,8 +900,11 @@ fn fill_plan(
         match triangulate(
             &polygon,
             positions,
-            &mut projected,
-            &mut active,
+            tolerance,
+            (&mut projected, &mut active),
+            chords
+                .as_deref()
+                .map(|edges| (edges, indices, &mut *budget)),
             &mut added,
             work,
         )? {
@@ -835,6 +919,20 @@ fn fill_plan(
             }
         }
     }
+    // Only the staged indices and the four report vectors survive this
+    // phase. Dropping scratch alone would leave its capacity charged
+    // during output allocation and the subsequent full contact check.
+    if let Some(es) = chords {
+        budget.release(es);
+    }
+    budget.release(boundary);
+    budget.release(bad_vertices);
+    budget.release(ends);
+    budget.release(visited);
+    budget.release(queue);
+    budget.release(polygon);
+    budget.release(projected);
+    budget.release(active);
     report.output_triangles += added.len() / 3;
     Ok((added, report))
 }
@@ -852,13 +950,16 @@ fn fan_root(parent: &mut [usize], mut node: usize, work: &mut Work) -> Result<us
         node = next;
     }
 }
-fn mark_disconnected_fans(
+
+// Each incident corner belongs to a fan connected through shared edges.
+// Most callers only need the root. Keep the corner id for selective trimming.
+fn sorted_fans<T: Ord>(
     edges: &[Edge],
     indices: &[u32],
-    bad: &mut Vec<u32>,
     budget: &mut Budget<'_>,
     work: &mut Work,
-) -> Result<(), Error> {
+    record: impl Fn(u32, usize, usize) -> T,
+) -> Result<Vec<T>, Error> {
     let mut parent = budget.reserved::<usize>(indices.len())?;
     work.add(indices.len())?;
     parent.extend(0..indices.len());
@@ -887,12 +988,35 @@ fn mark_disconnected_fans(
             }
         }
     }
-    let mut corners = budget.reserved::<(u32, usize)>(indices.len())?;
+    budget.release(size);
+    let mut corners = budget.reserved(indices.len())?;
     for (node, &v) in indices.iter().enumerate() {
-        corners.push((v, fan_root(&mut parent, node, work)?));
+        corners.push(record(v, fan_root(&mut parent, node, work)?, node));
     }
+    budget.release(parent);
     work.add(sort_work(corners.len())?)?;
     corners.sort_unstable();
+    Ok(corners)
+}
+
+#[cfg(feature = "intersection-guard")]
+fn fan_labels(
+    edges: &[Edge],
+    indices: &[u32],
+    budget: &mut Budget<'_>,
+    work: &mut Work,
+) -> Result<Vec<(u32, usize, usize)>, Error> {
+    sorted_fans(edges, indices, budget, work, |v, root, i| (v, root, i))
+}
+
+fn mark_disconnected_fans(
+    edges: &[Edge],
+    indices: &[u32],
+    bad: &mut Vec<u32>,
+    budget: &mut Budget<'_>,
+    work: &mut Work,
+) -> Result<(), Error> {
+    let corners = sorted_fans(edges, indices, budget, work, |v, root, _| (v, root))?;
     let mut previous = None;
     let mut flagged = false;
     for (v, root) in corners.iter().copied() {
@@ -910,8 +1034,6 @@ fn mark_disconnected_fans(
             }
         }
     }
-    budget.release(parent);
-    budget.release(size);
     budget.release(corners);
     Ok(())
 }
@@ -940,14 +1062,22 @@ fn intersects(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
         || on_segment(c, d, a)
         || on_segment(c, d, b)
 }
-fn triangulate(
+type CapInput<'a, 'b> = (&'a [Edge], &'a [u32], &'a mut Budget<'b>);
+
+// Keep the planarity and zero-tolerance predicates identical for an
+// original hole and a boundary formed by joining fragments. Callers
+// reserve one entry per corner in both scratch buffers before this call.
+fn check_rim(
     polygon: &[u32],
     positions: Positions<'_>,
-    projected: &mut Vec<[f64; 2]>,
-    active: &mut Vec<usize>,
-    added: &mut Vec<u32>,
+    tolerance: f64,
+    (projected, active): (&mut Vec<[f64; 2]>, &mut Vec<usize>),
+    spatial: bool,
     work: &mut Work,
-) -> Result<LoopResult, Error> {
+) -> Result<Result<f64, LoopResult>, Error> {
+    if polygon.len() < 3 {
+        return Ok(Err(LoopResult::NonSimple));
+    }
     // Infallible: polygon vertices are indices that `edges` bounds-checked.
     let point = |i: usize| {
         positions
@@ -983,7 +1113,7 @@ fn triangulate(
         extent = extent.max(hi[k] - lo[k]);
     }
     if normal[axis] == 0.0 {
-        return Ok(LoopResult::NonSimple);
+        return Ok(Err(LoopResult::NonSimple));
     }
     projected.clear();
     active.clear();
@@ -993,39 +1123,101 @@ fn triangulate(
         projected.push([p[(axis + 1) % 3], p[(axis + 2) % 3]]);
         active.push(i);
     }
-    for i in 0..n {
-        for j in i + 1..n {
-            work.add(1)?;
-            if projected[i] == projected[j] {
-                return Ok(LoopResult::NonSimple);
-            }
-            if j != i + 1
-                && !(i == 0 && j == n - 1)
-                && intersects(
-                    projected[i],
-                    projected[(i + 1) % n],
-                    projected[j],
-                    projected[(j + 1) % n],
-                )
-            {
-                return Ok(LoopResult::NonSimple);
+    if !spatial {
+        for i in 0..n {
+            for j in i + 1..n {
+                work.add(1)?;
+                if projected[i] == projected[j] {
+                    return Ok(Err(LoopResult::NonSimple));
+                }
+                if j != i + 1
+                    && !(i == 0 && j == n - 1)
+                    && intersects(
+                        projected[i],
+                        projected[(i + 1) % n],
+                        projected[j],
+                        projected[(j + 1) % n],
+                    )
+                {
+                    return Ok(Err(LoopResult::NonSimple));
+                }
             }
         }
     }
+    // A rounded dot product can both miss a tiny warp and invent a
+    // residual on a perfectly flat loop. At zero use an exact sign
+    // against a plane through three actual vertices. Projected corners
+    // are distinct, but the first three can be collinear.
+    #[cfg(feature = "intersection-guard")]
+    let exact = if tolerance == 0. {
+        let xy = |[x, y]: [f64; 2]| robust::Coord { x, y };
+        let a = xy(projected[0]);
+        let b = xy(projected[1]);
+        let mut third = None;
+        for (i, &v) in projected.iter().enumerate().skip(2) {
+            work.add(1)?;
+            if robust::orient2d(a, b, xy(v)) != 0. {
+                third = Some(i);
+                break;
+            }
+        }
+        let Some(k) = third else {
+            return Ok(Err(LoopResult::NonSimple));
+        };
+        work.add(2)?;
+        Some([origin, point(1)?, point(k)?].map(|[x, y, z]| robust::Coord3D { x, y, z }))
+    } else {
+        None
+    };
     let length = libm::sqrt(normal.iter().map(|v| v * v).sum());
     for i in 0..n {
         work.add(1)?;
         let p = point(i)?;
+        #[cfg(feature = "intersection-guard")]
+        if let Some([a, b, c]) = exact {
+            let [x, y, z] = p;
+            if robust::orient3d(a, b, c, robust::Coord3D { x, y, z }) != 0. {
+                return Ok(Err(LoopResult::Ambiguous));
+            }
+            continue;
+        }
         let distance = (0..3)
             .map(|k| (p[k] - origin[k]) * normal[k])
             .sum::<f64>()
             .abs()
             / length;
-        if distance > 1e-6 * extent {
-            return Ok(LoopResult::Ambiguous);
+        if distance > tolerance * extent {
+            return Ok(Err(LoopResult::Ambiguous));
         }
     }
-    let sign = if normal[axis] > 0.0 { 1.0 } else { -1.0 };
+    Ok(Ok(normal[axis]))
+}
+
+fn triangulate(
+    polygon: &[u32],
+    positions: Positions<'_>,
+    tolerance: f64,
+    (projected, active): (&mut Vec<[f64; 2]>, &mut Vec<usize>),
+    spatial: Option<CapInput<'_, '_>>,
+    added: &mut Vec<u32>,
+    work: &mut Work,
+) -> Result<LoopResult, Error> {
+    let area = match check_rim(
+        polygon,
+        positions,
+        tolerance,
+        (projected, active),
+        spatial.is_some(),
+        work,
+    )? {
+        Ok(area) => area,
+        Err(failure) => return Ok(failure),
+    };
+    #[cfg(feature = "intersection-guard")]
+    if let Some((es, source, budget)) = spatial {
+        return reconstruct::cap(polygon, positions, es, source, budget, added, work);
+    }
+    let sign = if area > 0.0 { 1.0 } else { -1.0 };
     while active.len() > 2 {
         let m = active.len();
         let mut ear = None;

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manufacturing fit check · meshoptimizer-rs</title>
+<style>
+:root{color-scheme:light;--text:#162f3b;--muted:#526c76;--line:#d7e1e4;--teal:#086956;--wall:#b64212;--gap:#1859bd}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f5;color:var(--text);font:15px/1.45 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1360px,94%);margin:auto}
+header{background:#142f3a;color:white}
+header>div,.row,.seg,.tools,.chip,.label{display:flex;align-items:center;gap:10px}
+header>div{padding:14px 0}
+header strong{font:600 16px ui-monospace,monospace;letter-spacing:-.03em}
+header span{margin-left:auto;color:#c5d6da;font-size:13px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,2.1vw,32px);letter-spacing:-.04em}
+h2{font-size:16px;letter-spacing:-.02em}
+p,small,summary{color:var(--muted)}
+small{font-size:12px}
+.intro{padding:20px 0 16px}
+.intro p{font-size:14px}
+main{padding-bottom:28px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 302px;gap:18px;align-items:start}
+.card{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 6px #24445105;overflow:hidden}
+.tools,.label{justify-content:space-between}
+.tools{flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}
+.row{flex-wrap:wrap}
+.preview{display:grid;grid-template-columns:1fr 1fr}
+.scene{position:relative;min-width:0;background-color:#f8fbfb;background-image:linear-gradient(#e9efef 1px,transparent 1px),linear-gradient(90deg,#e9efef 1px,transparent 1px);background-size:25px 25px}
+.scene+.scene{border-left:1px solid var(--line)}
+.scene .label{padding:14px 16px 0}
+.scene h2{color:#445e70}
+.scene+.scene h2{color:var(--teal)}
+.count{font-size:13px;color:var(--muted)}
+canvas{display:block;width:100%;height:clamp(260px,26vw,385px);touch-action:none;cursor:grab;background:radial-gradient(ellipse 42% 10% at 50% 83%,#24384417,transparent)}
+canvas:active{cursor:grabbing}
+.hint{text-align:center;font-size:12px;padding:8px 10px 12px;color:var(--muted);background:#f8fbfb}
+button{color:inherit;background:white;border-radius:7px;cursor:pointer;font:inherit;font-weight:600;font-size:13px;padding:7px 12px;border:1px solid var(--line);line-height:1.35;white-space:nowrap}
+button:hover{background:#eff7f7;border-color:#94b1b8}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #649bea;outline-offset:3px}
+.seg{gap:3px;border-radius:9px;padding:3px;background:#ecf2f3}
+.seg button{background:transparent;flex:1;padding:6px 10px;border:1px solid transparent;color:#4b636b}
+.seg button:hover{background:white}
+.seg button[aria-pressed=true]{background:white;color:var(--text);border-color:#dce7e8;box-shadow:0 1px 3px #18373713}
+input{width:16px;height:16px;margin:0;accent-color:var(--teal)}
+label{display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer}
+aside{padding:18px}
+aside h2{font-size:18px}
+fieldset{border:0;padding:0;margin:20px 0 0;min-width:0}
+legend{font-size:14px;font-weight:650;margin-bottom:8px;padding:0}
+fieldset .seg button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}
+fieldset small{display:block;margin-top:7px}
+fieldset label{font-size:14px;gap:10px;padding:6px 0}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--wall);vertical-align:middle}
+.dot.gap{background:var(--gap)}
+.status{border-top:1px solid var(--line);margin-top:19px;padding-top:16px}
+.status p{font-size:13px;margin-top:4px}
+.chip{display:inline-flex;gap:6px;color:var(--teal);background:#e5f6ef;padding:4px 10px;border-radius:24px;font-size:12px;font-weight:650}
+.chip.warn{color:#87410c;background:#fff2df}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:right;padding:10px 18px;border-top:1px solid var(--line)}
+th{font-size:12px;font-weight:600;color:var(--muted)}
+th:first-child,td:first-child{text-align:left}
+td:first-child{font-weight:550}
+td:nth-child(3){font-weight:650}
+td .dot{margin-right:7px}
+td.same{color:var(--teal)}
+td.changed{color:#9d4719}
+.measure{margin-top:15px}
+.measure h2{padding:13px 18px}
+details{margin-top:16px;font-size:13px}
+summary{cursor:pointer;font-weight:600;display:list-item}
+details p{max-width:92ch;margin:10px 0}
+code{font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+@media(max-width:1070px){
+.layout{grid-template-columns:1fr}
+aside.card{grid-row:1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;padding:13px 16px}
+aside h2{display:none}
+fieldset{margin:0}
+.status{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0;padding-top:10px}
+.status p{margin:0}
+canvas{height:clamp(245px,33vw,320px)}
+}
+@media(max-width:710px){
+main,header>div{width:95%}
+header span{display:none}
+.intro{padding:15px 3px}
+.intro p{font-size:13px}
+aside.card{padding:12px;gap:12px;grid-template-columns:1fr 1fr}
+.layout{gap:12px}
+fieldset .seg button,.seg button{padding:6px 5px}
+fieldset small{display:none}
+fieldset label{display:inline-flex;margin-right:8px;font-size:13px}
+fieldset:last-of-type{grid-column:1/-1}
+fieldset:last-of-type legend{margin:0}
+.status{gap:6px}
+.scene .label{flex-direction:column;gap:0;padding:10px 4px 0}
+.scene h2{font-size:14px}
+.count{font-size:12px}
+canvas{height:clamp(170px,38vw,245px)}
+.tools{padding:10px;gap:8px}
+.row{gap:9px}
+th,td{font-size:12px;padding:9px 5px}
+td .dot{margin-right:3px;width:7px;height:7px}
+.measure h2{padding:10px}
+}
+@media(max-width:380px){fieldset legend,fieldset label,.seg button,button{font-size:12px}th,td{font-size:11px}}
+</style>
+</head>
+<body>
+<header><div>
+<svg width="26" height="28" viewBox="0 0 26 28" fill="none" stroke="#78e4c4" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+<path d="M13 1 25 8v12l-12 7-12-7V8zM1 8l12 7 12-7M13 15v12M1 8l12-1 12 1-12 19L1 8z"/>
+</svg><strong>meshoptimizer-rs</strong><span>Rust example &nbsp; / &nbsp; Intersection guard</span>
+</div></header>
+<main>
+<div class="intro">
+<h1>Manufacturing fit check</h1>
+<p>Reduce a flanged bushing and compare the wall thickness and bore clearance along one measured line.</p>
+</div>
+<div class="layout">
+<section aria-label="Model comparison">
+<div class="card">
+<div class="preview">
+<div class="scene">
+<div class="label"><h2>Original</h2><span class="count" id="originalCount"></span></div>
+<canvas id="original" aria-label="Original bushing, drag to rotate both models"></canvas>
+</div>
+<div class="scene">
+<div class="label"><h2>Simplified</h2><span class="count" id="outputCount"></span></div>
+<canvas id="output" aria-label="Simplified bushing, drag to rotate both models"></canvas>
+</div>
+</div>
+<div class="hint">Drag either model to rotate both views</div>
+<div class="tools">
+<div class="row"><div id="view" class="seg" role="group" aria-label="Camera">
+<button value="iso" aria-pressed="true">3D</button><button value="top">Top</button><button value="side">Side</button>
+</div>
+<button id="reset">Reset view</button></div>
+<div class="row">
+<label><input type="checkbox" id="edges" checked>Edges</label>
+<label><input type="checkbox" id="lines" checked>Probes</label>
+</div>
+</div>
+</div>
+<div class="card measure">
+<h2>Measured dimensions</h2>
+<table aria-label="Mesh statistics and measured dimensions">
+<thead><tr><th>Measure</th><th>Original</th><th>Simplified</th><th>Change</th></tr></thead>
+<tbody id="metrics"></tbody>
+</table>
+</div>
+</section>
+<aside class="card" aria-label="Reduction settings">
+<h2>Reduction settings</h2>
+<fieldset>
+<legend>Target faces</legend>
+<div class="seg" id="target"><button value="10">10%</button><button value="20">20%</button><button value="40">40%</button></div>
+<small>Fraction of the original triangles to keep.</small>
+</fieldset>
+<fieldset>
+<legend>Volume change budget</legend>
+<div class="seg" id="budget"><button value="0.1">0.1%</button><button value="1">1%</button><button value="0">Off</button></div>
+<small>A tight budget can stop above target. It caps accumulated changes. The table shows the net change.</small>
+</fieldset>
+<fieldset>
+<legend>Protect sampled widths</legend>
+<label><input type="checkbox" id="wall" checked><span class="dot"></span>Wall thickness</label>
+<label><input type="checkbox" id="gap" checked><span class="dot gap"></span>Bore clearance</label>
+<small>Keep both faces at each selected span and prevent intrusion along its line.</small>
+</fieldset>
+<div class="status" role="status"><span id="stop" class="chip"></span><p id="outcome"></p></div>
+</aside>
+</div>
+<details>
+<summary>How the comparison works</summary>
+<p>Rust generated this 48-sided revolved profile and ran <code>simplify_solid_with_probes</code> for all 36 combinations. Each selection shows the actual returned triangle indices. A fresh audit found zero intersecting pairs in each result. Everything is stored in this file and works offline.</p>
+<p>The two probes share an X line at Y = −1.87 mm and Z = 10.63 mm. Blue marks the open bore and orange marks the right wall. The bore span is an off-center chord. These local readings from <code>measure_spans</code> do not establish the minimum wall thickness or guarantee that a part fits. A missing or changed type of crossing appears as “Unavailable”.</p>
+<p>Rebuild from the development checkout with<br><code>cargo run --release --features intersection-guard --example manufacturing_playground &gt; bushing.html</code></p>
+</details>
+<noscript>Enable JavaScript to display the embedded comparison. No network connection is needed.</noscript>
+</main>
+<script>
+'use strict';
+const data=/*DATA*/;
+const byId=id=>document.getElementById(id);
+const state={target:20,budget:0,view:'iso',yaw:-0.31,pitch:0.61};
+const canvases=[byId('original'),byId('output')];
+const count=n=>n.toLocaleString('en-US');
+const fixed=(n,d=3)=>n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const pressed=id=>{
+    for(const button of byId(id).querySelectorAll('button')){
+        button.setAttribute('aria-pressed',String(button.value===String(state[id])));
+    }
+};
+function widths(mesh,i){
+    const span=mesh.spans[i];
+    return span ? span[1]-span[0] : null;
+}
+function metrics(out){
+    const src=data.source, rows=byId('metrics');
+    rows.replaceChildren();
+    function row(name,a,b,d,relative,color){
+        const tr=rows.insertRow();
+        const label=tr.insertCell();
+        if(color){
+            const dot=document.createElement('span');
+            dot.className='dot '+color;
+            label.append(dot);
+        }
+        label.append(name);
+        tr.insertCell().textContent=fixed(a,d);
+        tr.insertCell().textContent=b===null?'Unavailable':fixed(b,d);
+        const change=tr.insertCell();
+        if(b===null){change.textContent='—';return;}
+        const diff=relative?(b/a-1)*100:b-a;
+        const places=relative?2:3;
+        const tail=relative?'%':'';
+        const magnitude=Math.abs(diff);
+        const rounded=magnitude>0 && magnitude<0.5*10**(-places);
+        change.textContent=diff===0?'None':(diff>0?'+':'−')+
+            (rounded?'<'+(10**(-places)).toFixed(places):fixed(magnitude,places))+tail;
+        if(color)change.className=diff===0?'same':'changed';
+        change.title=String(diff)+tail;
+    }
+    row('Triangles',src.ix.length/3,out.ix.length/3,0,true);
+    row('Volume (mm³)',src.volume,out.volume,2,true);
+    row('Wall (mm)',widths(src,0),widths(out,0),3,false,'wall');
+    row('Bore (mm)',widths(src,1),widths(out,1),3,false,'gap');
+}
+function select(){
+    const mask=Number(byId('wall').checked)+2*Number(byId('gap').checked);
+    const out=data.runs.find(r=>r.target===state.target&&r.budget===state.budget&&r.mask===mask);
+    state.out=out;
+    pressed('target');pressed('budget');
+    byId('originalCount').textContent=count(data.source.ix.length/3)+' triangles';
+    byId('outputCount').textContent=count(out.ix.length/3)+' triangles';
+    byId('stop').textContent={TargetReached:'Target reached',TopologyOrGeometry:'Stopped above target',ErrorLimit:'Error limit'}[out.stop];
+    byId('stop').classList.toggle('warn',out.stop!=='TargetReached');
+    byId('outcome').textContent=fixed(100*out.ix.length/data.source.ix.length,1)+'% of faces kept · 0 intersections';
+    metrics(out);
+    schedule();
+}
+// Small depth-buffer renderer. The camera, scale and section line are
+// shared by both meshes. Only the index buffers and measurements change.
+function render(canvas,mesh,teal){
+    const ratio=drag?1:2;
+    const W=canvas.width=Math.round(canvas.clientWidth*ratio);
+    const H=canvas.height=Math.round(canvas.clientHeight*ratio);
+    if(!W||!H)return;
+    const ctx=canvas.getContext('2d');
+    const frame=ctx.createImageData(W,H), pixels=frame.data;
+    const depth=new Float32Array(W*H).fill(-Infinity);
+    const scale=Math.min(W/36,H/37);
+    const ca=Math.cos(state.yaw), sa=Math.sin(state.yaw);
+    const cp=Math.cos(state.pitch), sp=Math.sin(state.pitch);
+    function project([x,y,z]){
+        const v=sa*x+ca*y;
+        return [W/2+scale*(ca*x-sa*y),H/2-scale*(sp*v+cp*(z-7)),scale*(sp*(z-7)-cp*v)];
+    }
+    const p=data.points.map(project), ix=mesh.ix;
+    const edges=byId('edges').checked;
+    const low=teal?[14,73,79]:[50,73,91];
+    const high=teal?[144,228,203]:[218,230,240];
+    for(let i=0;i<ix.length;i+=3){
+        const [ax,ay,az]=p[ix[i]], [bx,by,bz]=p[ix[i+1]], [cx,cy,cz]=p[ix[i+2]];
+        const ux=bx-ax,uy=by-ay,uz=bz-az,vx=cx-ax,vy=cy-ay,vz=cz-az;
+        const nz=uy*vx-ux*vy;
+        if(nz<=0)continue;
+        const nx=uz*vy-uy*vz,ny=ux*vz-uz*vx;
+        const light=(-0.38*nx-0.77*ny+0.52*nz)/Math.hypot(nx,ny,nz);
+        const tone=Math.max(0,Math.min(1,0.36+0.63*light));
+        const [r,g,b]=low.map((v,k)=>v+tone*(high[k]-v));
+        const x0=Math.max(0,Math.floor(Math.min(ax,bx,cx)));
+        const y0=Math.max(0,Math.floor(Math.min(ay,by,cy)));
+        const x1=Math.min(W-1,Math.ceil(Math.max(ax,bx,cx)));
+        const y1=Math.min(H-1,Math.ceil(Math.max(ay,by,cy)));
+        const ab=nz/Math.hypot(ux,uy),ac=nz/Math.hypot(vx,vy),bc=nz/Math.hypot(cx-bx,cy-by);
+        for(let y=y0;y<=y1;y++){
+            const dy=y+0.5-ay;
+            for(let x=x0;x<=x1;x++){
+                const dx=x+0.5-ax;
+                const wb=(vx*dy-vy*dx)/nz,wc=(uy*dx-ux*dy)/nz,wa=1-wb-wc;
+                if(wa<0||wb<0||wc<0)continue;
+                const slot=y*W+x, z=az+wb*uz+wc*vz;
+                if(z<=depth[slot])continue;
+                depth[slot]=z;
+                const dist=Math.min(wc*ab,wb*ac,wa*bc);
+                const shade=edges?1-(teal?0.57:0.39)*Math.max(0,Math.min(1,0.5+ratio*0.36-dist)):1;
+                const j=slot*4;
+                pixels[j]=r*shade;pixels[j+1]=g*shade;pixels[j+2]=b*shade;pixels[j+3]=255;
+            }
+        }
+    }
+    ctx.putImageData(frame,0,0);
+    if(!byId('lines').checked)return;
+    ctx.lineCap='round';
+    for(const i of [1,0]){
+        const span=mesh.spans[i];
+        if(!span)continue;
+        const color=i?'#1859bd':'#c94912';
+        const [a,b]=span.map(x=>project([x,data.y,data.z]));
+        ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);
+        ctx.strokeStyle='#ffffffed';ctx.lineWidth=5*ratio;ctx.stroke();
+        ctx.strokeStyle=color;ctx.lineWidth=2.7*ratio;ctx.stroke();
+        for(const [x,y] of [a,b]){
+            ctx.beginPath();ctx.arc(x,y,3.8*ratio,0,2*Math.PI);
+            ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=1.5*ratio;ctx.stroke();
+        }
+    }
+}
+let queued=false, drag=null;
+function schedule(){
+    if(queued)return;
+    queued=true;
+    requestAnimationFrame(()=>{
+        queued=false;
+        render(canvases[0],data.source,false);
+        render(canvases[1],state.out,true);
+    });
+}
+function camera(view){
+    state.view=view;
+    [state.yaw,state.pitch]={iso:[-0.31,0.61],top:[0,Math.PI/2],side:[0,0]}[view];
+    pressed('view');
+    schedule();
+}
+for(const id of ['view','target','budget']){
+    for(const button of byId(id).querySelectorAll('button')){
+        button.onclick=()=>{
+            if(id==='view'){camera(button.value);return;}
+            state[id]=Number(button.value);
+            select();
+        };
+    }
+}
+byId('reset').onclick=()=>camera('iso');
+for(const id of ['lines','edges'])byId(id).onchange=schedule;
+for(const id of ['wall','gap'])byId(id).onchange=select;
+for(const canvas of canvases){
+    canvas.onpointerdown=e=>{
+        if(e.button!==0||drag)return;
+        canvas.setPointerCapture(e.pointerId);
+        drag={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:state.yaw,pitch:state.pitch};
+    };
+    canvas.onpointermove=e=>{
+        if(!drag||drag.id!==e.pointerId)return;
+        state.view='iso';
+        state.yaw=drag.yaw+(e.clientX-drag.x)*0.012;
+        state.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,drag.pitch+(e.clientY-drag.y)*0.009));
+        pressed('view');
+        schedule();
+    };
+    canvas.onlostpointercapture=e=>{
+        if(drag&&drag.id===e.pointerId){drag=null;schedule();}
+    };
+}
+new ResizeObserver(schedule).observe(canvases[0]);
+pressed('view');
+select();
+</script>
+</body>
+</html>

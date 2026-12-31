@@ -221,6 +221,12 @@ mod quantize;
 mod remap;
 mod repair;
 mod sanitize;
+#[cfg(feature = "intersection-guard")]
+pub use repair::{
+    close_scan_holes, reconstruct_fragmented_scan, reconstruct_scan, reconstruct_scan_preserving,
+    reconstruct_scan_with_detail, DetailedScan, PreservedScan, ReconstructedScan, ScanConstraints,
+    ScanRepairOptions,
+};
 pub use repair::{
     fill_holes, fill_holes_bound, fill_holes_generic, fill_holes_into, fill_holes_into_generic,
     orient_faces, orient_faces_bound, orient_faces_generic, orient_faces_into,
@@ -229,6 +235,18 @@ pub use repair::{
     weld_vertices_into_generic, FillHolesReport, FilledMesh, FilledMeshGeneric, HoleLoop,
     OrientReport, OrientedMesh, OrientedMeshGeneric, SplitVerticesReport, StitchReport,
     TopologyRepairGeneric, WeldPolicy, WeldReport, WeldedVertices,
+};
+
+mod closed;
+#[cfg(feature = "intersection-guard")]
+pub use closed::{
+    measure_spans, repair_closed_intersections, repair_closed_with_relocation,
+    simplify_closed_guarded, simplify_solid, simplify_solid_with_probes, suggest_span_probes,
+    IntersectionRepair, RelocatedRepair, RelocationOptions, ScanSpan, SolidOptions, SpanKind,
+    SpanMeasurement, SpanProbe,
+};
+pub use closed::{
+    simplify_closed, simplify_closed_with_kernel, ClosedMesh, ClosedReport, ClosedStop,
 };
 
 mod character;

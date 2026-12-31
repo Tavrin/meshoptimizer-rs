@@ -3,11 +3,12 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/Tavrin/meshoptimizer-rs/ci.yml?branch=main&label=CI)](https://github.com/Tavrin/meshoptimizer-rs/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/meshoptimizer-rs.svg)](https://crates.io/crates/meshoptimizer-rs)
 [![docs.rs](https://img.shields.io/docsrs/meshoptimizer-rs)](https://docs.rs/meshoptimizer-rs)
-[![License: MIT](https://img.shields.io/crates/l/meshoptimizer-rs)](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/LICENSE)
-[![MSRV: 1.88](https://img.shields.io/badge/MSRV-1.88-blue)](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/Cargo.toml)
+[![License: MIT](https://img.shields.io/crates/l/meshoptimizer-rs)](https://github.com/Tavrin/meshoptimizer-rs/blob/main/LICENSE)
+[![MSRV: 1.88](https://img.shields.io/badge/MSRV-1.88-blue)](https://github.com/Tavrin/meshoptimizer-rs/blob/main/Cargo.toml)
 
-`meshoptimizer-rs` is a Rust port of [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 for asset pipelines without a C++ toolchain and for wasm applications.
-It checks untrusted meshes with per-call work and byte limits and supports `no_std` with `alloc`.
+Build render LODs, decode compressed glTF buffers and generate meshlets in
+pure Rust. `meshoptimizer-rs` ports [meshoptimizer](https://github.com/zeux/meshoptimizer)
+1.3 to native and WebAssembly targets, including `no_std` with `alloc`.
 
 ```toml
 [dependencies]
@@ -16,14 +17,121 @@ meshoptimizer-rs = "0.2"
 
 The minimum Rust version is 1.88. The library name is `meshoptimizer_rs`.
 
-## Usage
+## Choose a starting point
 
-Task recipes: [the `guide` module](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html) ([source](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/docs/USING.md)).
+| Task | Start with | Cargo features |
+|---|---|---|
+| Decode `EXT_meshopt_compression` in a glTF importer | [`codec::BufferView`](#decode-a-compressed-gltf-buffer-view) | Core |
+| Reduce a triangle mesh for rendering | [`simplify`](#simplify-and-optimize-a-mesh) or [`build_lod_chain`](#build-render-lods) | Core |
+| Simplify a skinned character with morph targets | [`build_character_lod_chain`](examples/character_lods.rs) | Core |
+| Check boundaries and non-manifold vertices | [`analyze_mesh`](#check-topology-before-reducing-a-mesh) | Core |
+| Build meshlets or a cluster hierarchy | [`build_meshlets`](#meshlets-and-bounds) or [`clusterlod`](#cluster-lod-dag) | Core for meshlets, `clusterlod` for the hierarchy |
+| Compare simplification, volume and clearances in a browser | [Generate the offline fit check](docs/USING.md#compare-manufacturing-settings-offline) | `std`, `intersection-guard` · unreleased |
+| Find thin walls and narrow gaps, then preserve selected widths | [Hollow tube example](examples/solid_probes.rs) with `suggest_span_probes` and `simplify_solid_with_probes` | `intersection-guard` · unreleased |
+| Measure contact protection on your STL parts | [Timing example](docs/PERFORMANCE.md#contact-protection-on-stl-parts) | `std` + `intersection-guard` |
+| Rebuild a non-manifold scan with explicit face removal limits | [`reconstruct_scan`](docs/USING.md#reconstructing-non-manifold-scans) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
+| Keep scan components together, preserve extents and check wall thickness | [`reconstruct_scan_preserving`](docs/USING.md#preserving-scan-connectivity-and-dimensions) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
+| Reconnect fragments of one scanned object and recover missing extrema | [`reconstruct_fragmented_scan`](docs/USING.md#repairing-fragments-of-one-object) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
+| Recover original scan triangles and measure surface deviation | [`reconstruct_scan_with_detail`](docs/USING.md#recovering-scan-detail) · [Runnable example](examples/reconstruct_scan.rs) | `intersection-guard` · unreleased |
+| Cap uneven scan boundaries and validate a solid | [`close_scan_holes`](docs/USING.md#closing-uneven-scan-boundaries) | `intersection-guard` |
+| Audit intersections and repair a closed mesh | [Repair example](examples/repair_contacts.rs) with [diagonal flips and optional vertex motion](docs/USING.md#audit-and-repair-existing-intersections) | `intersection-guard` · unreleased |
+| Pin wall faces and bound volume change per shell | [`simplify_solid`](docs/USING.md#protecting-dimensions-and-existing-contacts) | `intersection-guard` · unreleased |
+| Reduce a closed, concave CAD or STL mesh after indexing | [`simplify_closed_guarded`](docs/USING.md#checking-contacts-on-concave-parts) | `intersection-guard` · unreleased |
 
-Coming from the `meshopt` crate? See [docs/MIGRATING_FROM_MESHOPT.md](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/docs/MIGRATING_FROM_MESHOPT.md).
+Core calls work with default features disabled. The closed-surface APIs and
+`intersection-guard` are available in this checkout, after the 0.2.20 release.
+See the [integration index](https://github.com/Tavrin/meshoptimizer-rs/blob/main/llms.txt)
+for API names, examples and checks. Run the [Bevy and glTF examples](https://github.com/Tavrin/meshoptimizer-rs/tree/d7ee09de1d6e965130d629cec12b1ab9066eeceb/rust-asset-benchmarks/integrations)
+or reproduce the [published 0.2.20 terrain comparison](https://github.com/Tavrin/meshoptimizer-rs/tree/d7ee09de1d6e965130d629cec12b1ab9066eeceb/rust-asset-benchmarks).
 
-Every operation takes a `&mut Workspace` and returns `Result<_, meshoptimizer_rs::Error>`. Most
-have an allocating form, a caller-buffer `_into` form and, where it applies, an `_in_place` form.
+Use `meshoptimizer_rs` for the checked Rust port. [`meshopt-rs`](https://docs.rs/meshopt-rs/0.1.2/meshopt_rs/)
+is a separate project with the import name `meshopt_rs` and its own module layout.
+[`meshopt`](https://docs.rs/meshopt/0.7.0/meshopt/) wraps C++ and exposes an FFI module.
+See the [migration table](https://github.com/Tavrin/meshoptimizer-rs/blob/main/docs/MIGRATING_FROM_MESHOPT.md)
+for equivalent calls.
+
+The three examples below need no optional features and work with `default-features = false`.
+Each propagates errors with `?`. Reuse a workspace per worker and handle `Error::LimitExceeded`
+by reducing the input or reviewing the budget. The [current guide](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html)
+([source](https://github.com/Tavrin/meshoptimizer-rs/blob/main/docs/USING.md)) covers more layouts and caller buffers.
+
+### Decode a compressed glTF buffer view
+
+Use the extension's byte range, mode, filter, count and stride. Check the decoded layout
+against the parent buffer view. This example generates its own version 0 payload for
+`EXT_meshopt_compression`. Raw vertex version 1 is rejected by this entry point.
+
+```rust
+use meshoptimizer_rs::codec::{encode_vertex_buffer, BufferView, Filter, Mode, VertexEncoding};
+use meshoptimizer_rs::{Error, Workspace};
+
+fn main() -> Result<(), Error> {
+    let mut ws = Workspace::default();
+    let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255];
+    let payload = encode_vertex_buffer(&rgba, 3, 4, VertexEncoding::new(0, 2)?, &mut ws)?;
+    let view = BufferView::new(Mode::parse("ATTRIBUTES")?, Filter::parse("NONE")?, 3, 4)?;
+    view.validate_parent(12, Some(4))?;
+    assert_eq!(view.decode(&payload, &mut ws)?, rgba);
+    Ok(())
+}
+```
+
+### Build render LODs
+
+Targets are fractions of the original triangle count. A valid level can miss its target.
+Use each level's actual index buffer and inspect `target_reached` before assigning a draw budget.
+
+```rust
+use meshoptimizer_rs::{build_lod_chain, LodChainError, LodChainOptions, LodErrors, LodTargets,
+                       Positions, Workspace};
+
+fn main() -> Result<(), LodChainError> {
+    let p = [[1.,0.,0.], [0.,1.,0.], [-1.,0.,0.], [0.,-1.,0.], [0.,0.,1.], [0.,0.,-1.]];
+    let faces = [4,0,1, 4,1,2, 4,2,3, 4,3,0, 5,1,0, 5,2,1, 5,3,2, 5,0,3];
+    let opts = LodChainOptions::new(LodTargets::Ratios(&[0.75, 0.5]), LodErrors::Uniform(1.0));
+    let chain = build_lod_chain(&faces, Positions::from_packed(&p), &opts, &mut Workspace::default())?;
+    for level in chain.levels {
+        println!("{} triangles, reached target = {}", level.triangle_count, level.target_reached);
+    }
+    Ok(())
+}
+```
+
+For skinned assets with morphs, run `cargo run --example character_lods`.
+The [character example](https://github.com/Tavrin/meshoptimizer-rs/blob/main/examples/character_lods.rs)
+compacts skin weights and sparse deltas together and checks a held-out pose.
+
+### Check topology before reducing a mesh
+
+A sheet has a border by design. A non-manifold edge has more than two incident faces.
+Inspect both counts and the vertex fans when a downstream tool requires a closed shell.
+
+```rust
+use meshoptimizer_rs::{analyze_mesh, AnalyzeOptions, Error, Positions, Workspace};
+
+fn main() -> Result<(), Error> {
+    let p = [[0.,0.,0.], [1.,0.,0.], [0.,1.,0.], [1.,1.,0.]];
+    let faces = [0,1,2, 2,1,3];
+    let report = analyze_mesh(&faces, Positions::from_packed(&p), AnalyzeOptions::EMPTY,
+                              &mut Workspace::default())?;
+    assert_eq!(report.boundary_edges, 4);
+    assert_eq!((report.non_manifold_edges, report.non_manifold_vertices), (0, 0));
+    Ok(())
+}
+```
+
+For closed indexed surfaces, [`simplify_closed`](docs/USING.md#closed-indexed-surfaces)
+preserves components and genus with extra checks and scratch. It can stop early and does
+not detect distant self-intersections. For concave parts enable the optional
+`intersection-guard` feature and use `simplify_closed_guarded` to check the
+input and each proposed change for triangle contacts. For a star-shaped shell
+with a known interior point, see `simplify_closed_with_kernel`.
+
+The [historical measurements](#correctness-and-performance)
+cover the standard port. On those x86-64 inputs the default vertex decoder used 0.979×
+the instructions of C++ and `simplify` used 1.174×. Neither measures `simplify_closed`.
+
+## More examples
 
 ### Simplify and optimize a mesh
 
@@ -123,7 +231,7 @@ order, and each item has its own limits.
 MDAG files with independently decodable geometry pages (default capacity 128 KiB).
 `dag_format::Reader::read` validates tables, refinement links and geometry;
 `decode_page` decodes one fetched page. This extension is not in C++ meshoptimizer
-and is available without Cargo features. See [DAG_FORMAT.md](docs/DAG_FORMAT.md)
+and is available without Cargo features. See [DAG_FORMAT.md](https://github.com/Tavrin/meshoptimizer-rs/blob/main/docs/DAG_FORMAT.md)
 for the wire layout, resource limits and compatibility policy.
 
 ### Vertex and index compression
@@ -170,25 +278,25 @@ Call `workspace.set_retention(Retention::Lean)` for lower peak memory in long si
 
 These opt-in APIs extend C++ meshoptimizer.
 
-- [`process_mesh`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#one-call-asset-pipeline) runs sanitation, welding, optional repair, LODs, cache, overdraw and fetch optimization, quality reports and optional meshlets and codecs in one call with a combined report.
-- [`simplify_character` and `build_character_lod_chain`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#character-lods) simplify skinned and morphed meshes with bone-weight and blend-target metrics; `CharacterOptions::best_of` keeps the better of two candidates per level.
-- [`remove_hidden_triangles`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#hidden-surface-removal) drops triangles that no tested view sees, with exact duplicate removal and checked resource limits. Finite samples do not prove continuous invisibility.
-- [`measure_lod_quality` and `measure_lod_chain_quality`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#lod-quality-and-switch-distances) measure sampled surface and normal deviation and camera switch distances.
-- [`clusterlod::dag_format`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#cluster-lod-dag-files) writes and reads cluster LOD DAGs as paged files that decode one page at a time.
-- [`_generic` functions](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#16-bit-vertex-indices) accept `u16` or `u32` indices with checked narrowing.
-- [`codec::VertexBufferDecoder` and `codec::IndexBufferDecoder`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#incremental-vertex-and-triangle-decoding) decode chunked input into chunked output with fixed storage.
-- [`split_non_manifold_vertices` and `stitch_cracks`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#mesh-repair) separate disconnected face fans and merge boundary cracks, with counts of refused candidates.
-- [`parallel::encode_vertex_buffer_parallel`, `decode_vertex_buffer_parallel` and `build_meshlets_spatial_parallel`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#parallel-vertex-codec-and-spatial-meshlets-for-one-large-mesh) split one large buffer or spatial meshlet build across the current Rayon pool with output identical to the serial functions.
-- [`codec::IndexSequenceDecoder`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#streaming-index-sequences) incrementally decodes arriving index-sequence bytes into caller buffers with a whole-stream work limit. Output remains provisional until `finish()` validates EOF.
-- [`weld_vertices`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) maps nearby vertices to original representatives with an explicit seam policy.
-- [`orient_faces`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) propagates winding across two-face edges and reports unresolved conflicts.
-- [`fill_holes`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) triangulates small planar boundary loops using existing vertices and reports refused loops.
-- [`clusterlod::build_parallel`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#parallel-groups-within-one-cluster-lod-mesh) processes groups within one mesh using the current Rayon pool (`parallel` + `clusterlod`).
-- [`sanitize`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#mesh-repair) removes invalid, repeated-index and duplicate triangles and reports counts by reason.
-- [`analyze_mesh`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#mesh-topology-analysis) reports boundary edges, non-manifold topology, orientation conflicts and connected components.
-- [`VertexScoreTable` and `optimize_vertex_cache_with_table`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#tuning-for-a-specific-gpu-cache) accept caller-defined vertex-cache scores.
-- [Typed vertex layouts](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#typed-rust-vertex-fields) build position and attribute views from initialized Rust struct fields.
-- [`build_lod_chain`](https://docs.rs/meshoptimizer-rs/0.2.17/meshoptimizer_rs/guide/index.html#one-call-lod-chain) builds successive or independent simplification levels with whole-call limits and per-level errors.
+- [`process_mesh`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#one-call-asset-pipeline) runs sanitation, welding, optional repair, LODs, cache, overdraw and fetch optimization, quality reports and optional meshlets and codecs in one call with a combined report.
+- [`simplify_character` and `build_character_lod_chain`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#character-lods) simplify skinned and morphed meshes with bone-weight and blend-target metrics; `CharacterOptions::best_of` keeps the better of two candidates per level.
+- [`remove_hidden_triangles`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#hidden-surface-removal) drops triangles that no tested view sees, with exact duplicate removal and checked resource limits. Finite samples do not prove continuous invisibility.
+- [`measure_lod_quality` and `measure_lod_chain_quality`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#lod-quality-and-switch-distances) measure sampled surface and normal deviation and camera switch distances.
+- [`clusterlod::dag_format`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#cluster-lod-dag-files) writes and reads cluster LOD DAGs as paged files that decode one page at a time.
+- [`_generic` functions](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#16-bit-vertex-indices) accept `u16` or `u32` indices with checked narrowing.
+- [`codec::VertexBufferDecoder` and `codec::IndexBufferDecoder`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#incremental-vertex-and-triangle-decoding) decode chunked input into chunked output with fixed storage.
+- [`split_non_manifold_vertices` and `stitch_cracks`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#mesh-repair) separate disconnected face fans and merge boundary cracks, with counts of refused candidates.
+- [`parallel::encode_vertex_buffer_parallel`, `decode_vertex_buffer_parallel` and `build_meshlets_spatial_parallel`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#parallel-vertex-codec-and-spatial-meshlets-for-one-large-mesh) split one large buffer or spatial meshlet build across the current Rayon pool with output identical to the serial functions.
+- [`codec::IndexSequenceDecoder`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#streaming-index-sequences) incrementally decodes arriving index-sequence bytes into caller buffers with a whole-stream work limit. Output remains provisional until `finish()` validates EOF.
+- [`weld_vertices`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) maps nearby vertices to original representatives with an explicit seam policy.
+- [`orient_faces`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) propagates winding across two-face edges and reports unresolved conflicts.
+- [`fill_holes`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#tolerance-welding-orientation-and-small-holes) triangulates small planar boundary loops using existing vertices and reports refused loops.
+- [`clusterlod::build_parallel`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#parallel-groups-within-one-cluster-lod-mesh) processes groups within one mesh using the current Rayon pool (`parallel` + `clusterlod`).
+- [`sanitize`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#mesh-repair) removes invalid, repeated-index and duplicate triangles and reports counts by reason.
+- [`analyze_mesh`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#mesh-topology-analysis) reports boundary edges, non-manifold topology, orientation conflicts and connected components.
+- [`VertexScoreTable` and `optimize_vertex_cache_with_table`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#tuning-for-a-specific-gpu-cache) accept caller-defined vertex-cache scores.
+- [Typed vertex layouts](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#typed-rust-vertex-fields) build position and attribute views from initialized Rust struct fields.
+- [`build_lod_chain`](https://docs.rs/meshoptimizer-rs/latest/meshoptimizer_rs/guide/index.html#one-call-lod-chain) builds successive or independent simplification levels with whole-call limits and per-level errors.
 
 ## Features
 
@@ -199,6 +307,7 @@ These opt-in APIs extend C++ meshoptimizer.
 | `parallel` | no | Rayon batch APIs, parallel vertex encode and decode and spatial meshlets for one large mesh and, with `clusterlod`, parallel groups within one mesh; enables `std`. |
 | `clusterlod` | no | The `clusterlod` module, a port of upstream `demo/clusterlod.h`. |
 | `experimental` | no | Upstream experimental functions, including normal generation and remeshing. |
+| `intersection-guard` | no | Unreleased. Closed simplification with triangle contact checks using adaptive predicates from `robust`. |
 
 For `no_std`, set `default-features = false`; an allocator is required. Without `simd` the crate
 contains no `unsafe` code. Cargo feature unification applies: if another dependency enables
@@ -206,7 +315,7 @@ contains no `unsafe` code. Cargo feature unification applies: if another depende
 
 ## Correctness and performance
 
-On the recorded x86-64 differential inputs, successful outputs match scalar
+For the upstream APIs on the recorded x86-64 differential inputs, successful outputs match scalar
 and default C++ meshoptimizer 1.3 at commit
 `4c203430ca565cb59a468a91922c76c208169536`, whose `src` tree equals tag v1.3,
 for matching settings. Failed vertex decodes can leave different destination
@@ -262,7 +371,7 @@ cluster LOD had a 1.605–1.780× speedup with four workers versus one.
 See [docs/PERFORMANCE.md](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/docs/PERFORMANCE.md)
 for real-mesh and corpus tables for both builds, parallel wall times,
 costs of the new APIs, method and host.
-Planned work is in [docs/ROADMAP.md](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/docs/ROADMAP.md).
+Planned work is in [docs/ROADMAP.md](https://github.com/Tavrin/meshoptimizer-rs/blob/main/docs/ROADMAP.md).
 
 ## Known exceptions
 
@@ -272,7 +381,7 @@ Planned work is in [docs/ROADMAP.md](https://github.com/Tavrin/meshoptimizer-rs/
 
 ## Licence and acknowledgements
 
-MIT; see [LICENSE](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/LICENSE). meshoptimizer
+MIT; see [LICENSE](https://github.com/Tavrin/meshoptimizer-rs/blob/main/LICENSE). meshoptimizer
 is written by Arseny Kapoulkine. This independent port keeps upstream's licence notice and credits
 its algorithms; it is not affiliated with or endorsed by the upstream project. UPSTREAM.md records
 provenance and intentional API differences.

@@ -33,3 +33,21 @@ complete release or consumer acceptance.
 Commits must be signed off under the
 [Developer Certificate of Origin](https://developercertificate.org/), using
 `git commit -s`. Contributions are licensed under the MIT terms in [LICENSE](LICENSE).
+
+## Consumer checks
+
+After `cargo fetch --locked`, run `python3 parity/check-consumer.py` with
+Python 3.11 or newer. It builds rustdoc locally, verifies the README feature
+table and guide links, then compiles and runs the three quick starts from a
+temporary external package with default features on and off. CI supplies the
+existing all-feature rustdoc output with `--doc-root target/doc`.
+
+For the release comparison use `python3 parity/check-consumer.py --compare-021`
+in a checkout with the v0.2.1 Git objects and the installed
+`wasm32-unknown-unknown` target. This checks the same EXT buffer view API on
+both versions, compares both native decodes with independent expected bytes,
+prints the compiler and declared minimum versions, and reports stripped wasm
+consumer size using identical settings and the same compressed bytes. The wasm
+build retains the decoder but does not execute it. It measures the entire
+consumer including its embedded fixture. It does not estimate other applications'
+binary sizes. Use `--native-only` for a partial check without the wasm target.

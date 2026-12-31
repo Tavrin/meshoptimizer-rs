@@ -317,28 +317,60 @@ fn measure<I: crate::Index>(
     budget: &mut Budget<'_>,
     work: &mut Work,
 ) -> Result<LodQuality, Error> {
+    measure_impl::<I, false>(source, level, options, budget, work).map(|(quality, _)| quality)
+}
+
+// Reuse the two target trees. Scan repair needs a separate interior probe
+// even when the ordinary sampling pattern has only one near-edge sample.
+pub(crate) fn measure_impl<I: crate::Index, const CENTERS: bool>(
+    source: LodQualityMeshGeneric<'_, I>,
+    level: LodQualityMeshGeneric<'_, I>,
+    options: &LodQualityOptions,
+    budget: &mut Budget<'_>,
+    work: &mut Work,
+) -> Result<(LodQuality, f64), Error> {
     validate_options(options)?;
     if source.normals.is_some() != level.normals.is_some() {
         return Err(Error::InvalidParameter);
     }
     validate(source, work)?;
     validate(level, work)?;
-    let a = direction::<I, false, 3, false>(source, level, options, budget, work, 0.0)?;
-    let b = direction::<I, false, 3, false>(level, source, options, budget, work, 0.0)?;
+    let mut centers = Stats::default();
+    let a = direction::<I, false, 3, false>(
+        source,
+        level,
+        options,
+        budget,
+        work,
+        0.0,
+        CENTERS.then_some(&mut centers),
+    )?;
+    let b = direction::<I, false, 3, false>(
+        level,
+        source,
+        options,
+        budget,
+        work,
+        0.0,
+        CENTERS.then_some(&mut centers),
+    )?;
     let samples = a.count.checked_add(b.count).ok_or(Error::SizeOverflow)?;
-    Ok(LodQuality {
-        source_to_level: a.distance(),
-        level_to_source: b.distance(),
-        symmetric: LodDistance {
-            max: libm::sqrt(a.max.max(b.max)),
-            rms: libm::sqrt((a.sum + b.sum) / samples as f64),
-            samples,
+    Ok((
+        LodQuality {
+            source_to_level: a.distance(),
+            level_to_source: b.distance(),
+            symmetric: LodDistance {
+                max: libm::sqrt(a.max.max(b.max)),
+                rms: libm::sqrt((a.sum + b.sum) / samples as f64),
+                samples,
+            },
+            normals: source.normals.map(|_| LodNormalDeviation {
+                max: a.angle_max.max(b.angle_max),
+                mean: (a.angle_sum + b.angle_sum) / samples as f64,
+            }),
         },
-        normals: source.normals.map(|_| LodNormalDeviation {
-            max: a.angle_max.max(b.angle_max),
-            mean: (a.angle_sum + b.angle_sum) / samples as f64,
-        }),
-    })
+        libm::sqrt(centers.max),
+    ))
 }
 // The builder consumes only the symmetric maximum. Keep the public statistics
 // path exact, including nearest-triangle ties, RMS and shading normals.
@@ -374,6 +406,7 @@ pub(crate) fn measure_max(
             &mut budget,
             &mut work,
             cutoff,
+            None,
         )?;
         let b = direction::<u32, true, 0, false>(
             level,
@@ -382,6 +415,7 @@ pub(crate) fn measure_max(
             &mut budget,
             &mut work,
             a.max,
+            None,
         )?;
         // Avoid a sqrt round trip when no sample exceeds the existing floor.
         Ok(if b.max == cutoff {
@@ -417,10 +451,24 @@ pub(crate) fn measure_normal_max(
         validate(source, &mut work)?;
         validate(level, &mut work)?;
         let mut budget = Budget::new(workspace);
-        let a =
-            direction::<u32, false, 3, true>(source, level, options, &mut budget, &mut work, 0.0)?;
-        let b =
-            direction::<u32, false, 3, true>(level, source, options, &mut budget, &mut work, 0.0)?;
+        let a = direction::<u32, false, 3, true>(
+            source,
+            level,
+            options,
+            &mut budget,
+            &mut work,
+            0.0,
+            None,
+        )?;
+        let b = direction::<u32, false, 3, true>(
+            level,
+            source,
+            options,
+            &mut budget,
+            &mut work,
+            0.0,
+            None,
+        )?;
         Ok((
             libm::sqrt(a.max.max(b.max)),
             libm::sqrt(a.normal_chord_squared_max.max(b.normal_chord_squared_max)),
@@ -682,7 +730,7 @@ struct Hit {
 }
 // The minimum is on an edge or the orthogonal projection onto the face.
 // Edge fallback also handles collinear and point triangles without division by zero.
-fn closest(t: [V; 3], p: V) -> (f64, V) {
+pub(crate) fn closest(t: [V; 3], p: V) -> (f64, V) {
     let mut best = (f64::INFINITY, [1.0, 0.0, 0.0]);
     for (a, b) in [(0, 1), (1, 2), (2, 0)] {
         let edge = sub(t[b], t[a]);
@@ -863,6 +911,7 @@ fn direction<
     budget: &mut Budget<'_>,
     work: &mut Work,
     initial_max: f64,
+    mut centers: Option<&mut Stats>,
 ) -> Result<Stats, Error> {
     let tree = Tree::<NORMALS>::build(target, budget, work)?;
     // Always release local storage accounting, including after a failed query.
@@ -911,6 +960,9 @@ fn direction<
                         corners[vertex / 64] |= mask;
                     }
                 }
+            }
+            if let Some(extra) = centers.as_deref_mut() {
+                extra.sample::<false, NORMALS, false>(t, [1. / 3.; 3], &tree, false, work)?;
             }
             for j in 0..count {
                 let r = libm::sqrt((f64::from(j) + 0.5) / f64::from(count));

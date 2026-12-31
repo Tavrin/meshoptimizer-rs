@@ -12,6 +12,87 @@ The default build of `decode_vertex_buffer` selects its kernel at run time. The
 measurement host reports AVX-512 VBMI/VBMI2, so the default column for that
 function reflects the AVX-512 kernel. The scalar column does not.
 
+## Contact protection on STL parts
+
+To measure the cost on your own binary or ASCII STL fixtures, run
+
+```sh
+cargo run --locked --release --features intersection-guard --example guard_stl -- part.stl > trials.csv
+```
+
+The example indexes equal coordinates and records six trials per method and
+target. The 100% target isolates validation without reduction. For each
+lower target, compare median elapsed nanoseconds for guarded or frozen
+contacts with topology alone on inputs accepted by both. Inspect output
+counts, refusals, workspace bytes and work units alongside timing. Use the
+same parts, profile and host for both revisions. The reader expects trusted
+fixtures with consistent winding. It skips source normals and attributes.
+
+### Paired runs on 24 manufacturing parts
+
+On 24 Prusa and Voron parts, the latest guarded implementation took 14.1–14.6%
+less CPU time than the previous development build. An audit without repairs
+took 43.8% less. All times below are sums of per-part medians over accepted
+inputs, excluding loading and indexing. The last column gives the median of
+the per-part ratios to topology-only simplification in each build.
+
+| Policy | Target | Accepted | Before (ms) | After (ms) | CPU saved | Cost vs topology, before → after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guarded | 50% | 20 | 323.26 | 275.93 | 14.6% | 8.26× → 7.06× |
+| Guarded | 10% | 20 | 457.89 | 393.38 | 14.1% | 9.97× → 8.85× |
+| Freeze existing contacts | 50% | 23 | 462.94 | 393.22 | 15.1% | 7.94× → 7.06× |
+| Freeze existing contacts | 10% | 23 | 659.84 | 566.54 | 14.1% | 9.94× → 8.85× |
+| Audit only | Original | 23 | 288.63 | 162.16 | 43.8% | — |
+
+The release-mode driver alternated development builds `35e7b694` and
+`5a11d919` across six runs per part on one AMD Ryzen 9 7945HX. It measured
+process CPU time with a fresh workspace for every call. Targets are fractions
+of the original triangle count. The audit used `repair_closed_intersections`
+with zero flips and a zero volume budget. The driver compared indices, reports,
+errors, refusals, contact counts and workspace bytes. All matched. All 86
+accepted reduction combinations and all 23 accepted audits used less median
+CPU time. These measurements cover this corpus and host.
+
+The tree now splits along the widest spread of bounding box centers. Small
+batches can defer individual box tests until the leaves. An axis-parallel
+edge on an oblique wall lets the plane test use exact projected orientation
+signs. General triangles keep the adaptive 3D test. The audit traverses
+pairs of subtrees once instead of restarting at the root for each face.
+Work units can change even for identical output. Recheck tight workspace
+limits when upgrading.
+
+### Previous development comparison
+
+A separate paired release comparison on 24 Prusa and Voron parts used one
+AMD Ryzen 9 7945HX, six alternating runs, a fresh workspace and process CPU
+time. These are sums of per-part medians on accepted parts. Targets refer
+to triangle counts. Timings exclude loading and indexing.
+
+| Policy | Target | Accepted | Baseline (ms) | Coplanar coverage (ms) | Combined (ms) | Final median cost vs topology |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Guarded | 50% | 20 | 362.44 | 340.45 | 327.66 | 7.79× |
+| Guarded | 10% | 20 | 512.48 | 483.80 | 466.90 | 10.08× |
+| Freeze existing contacts | 50% | 23 | 511.49 | 485.15 | 467.92 | 7.90× |
+| Freeze existing contacts | 10% | 23 | 740.41 | 701.66 | 676.02 | 10.41× |
+
+The three development builds rotate execution order. Baseline `d1d094f6`
+already uses exact projected winding to check incident triangles at input
+vertices and proposed collapses. Build `a41c71e1` extends the region known
+to be free of external contacts across adjacent coplanar faces. It requires
+exact orientation and coverage. Internal contacts remain checked. The
+combined build `8875f8d6` also prunes disjoint faces before testing each
+replacement in the batch and simplifies finite bounding box unions.
+Inconclusive geometric tests retain the regular contact checks.
+
+All 86 accepted part, target and policy combinations used less median CPU
+time in the combined build than at baseline. Against the intermediate
+build, eight combinations took up to 0.166 ms longer. Indices, reports,
+errors, refusals and workspace byte counts matched across all six runs.
+Summed work units fell by 7.56–9.56% across the accepted sets. Individual
+calls can use more work when pending contacts are reconsidered. The guarded
+policy rejects existing contacts. Freezing preserves the affected regions
+and can leave defects in the output.
+
 ## Real meshes
 
 Geometric means over `real-214e`, `real-a082` and `real-b6fd`.

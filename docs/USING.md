@@ -182,6 +182,339 @@ references, `InvalidParameter` for invalid settings (including
 `NumericalFailure` for non-finite calculations, and the resource errors below.
 Use `SimplifyOptions::from_bits` to validate raw options (`UnknownFlags` on rejection).
 
+## Closed indexed surfaces
+
+These Rust extensions are under development after 0.2.20.
+
+| Input and goal | Function | Extra argument or feature |
+|---|---|---|
+| Closed components, retain topology | `simplify_closed` | None |
+| Preserve marked walls or budget volume drift per shell | [`simplify_solid`](#protecting-dimensions-and-existing-contacts) | `intersection-guard` |
+| Concave part, through holes or multiple shells, check triangle contacts | `simplify_closed_guarded` | `intersection-guard` |
+| Star-shaped shell, preserve visibility from a known point | `simplify_closed_with_kernel` | Interior point in mesh coordinates |
+
+Use `simplify` or `build_lod_chain` for general render geometry with open borders.
+
+Choose [`simplify_closed`](crate::simplify_closed) when you need each component of a
+closed, consistently oriented triangle manifold to retain its topology. It checks
+that each vertex has one closed fan and that no triangle has zero area. It rejects
+open borders, duplicate faces and bow ties even if the requested count equals
+the input count. Diagnose invalid inputs with [`analyze_mesh`](crate::analyze_mesh).
+Collinear corners at distinct positions require a separate area test.
+
+Each collapse retains an existing endpoint. Coincident indices remain distinct,
+so a closed-looking render mesh with UV seams may be open in index space.
+Only use an explicit weld after deciding how to transfer attributes. This operation
+takes more scratch than a simple index rewrite and does not check intersections
+between distant triangles. It cannot certify a mesh for manufacturing.
+
+```rust
+use meshoptimizer_rs::{simplify_closed, ClosedStop, Positions, SimplifySettings, Workspace};
+
+// A tetrahedron cannot lose an edge without producing two duplicate faces.
+let p = [[0.,0.,0.], [1.,0.,0.], [0.,1.,0.], [0.,0.,1.]];
+let faces = [0,2,1, 0,1,3, 1,2,3, 2,0,3];
+let settings = SimplifySettings {
+    target_index_count: 6, target_error: 1.0, options: Default::default(),
+};
+let result = simplify_closed(&faces, Positions::from_packed(&p), settings, &mut Workspace::default())?;
+assert_eq!(result.report.stop, ClosedStop::TopologyOrGeometry);
+assert_eq!(result.report.index_count, 12);
+assert_eq!(result.report.collapses, 0);
+# Ok::<(), meshoptimizer_rs::Error>(())
+```
+
+Check `report.index_count` before allocating a draw range. `ErrorLimit` means
+that a cheaper permissible collapse was unavailable. The error is a linear
+quadric estimate relative to the longest axis of the supplied position bounds.
+Use `SimplifyOptions::ERROR_ABSOLUTE` for position units. Other flags are
+unsupported. Use [`measure_lod_quality`](crate::measure_lod_quality) for a
+separate sampled distance estimate.
+
+After a 16-fold reduction the simplifier also tests the distance from a
+disappearing vertex to its proposed replacement triangles. A large distance
+can postpone the collapse until the next pass. This heuristic runs only
+after the pass has made its minimum progress and on fans of at most 24 faces.
+The link and orientation checks apply at every size and valence. The reported
+error remains the quadric estimate.
+
+For memory planning, the current 64-bit implementation uses approximately
+`48 * triangles + 101 * vertices + 4` bytes for a reduction on packed positions
+with an empty workspace, including the output. Each vertex link occupies
+one index per incident triangle. Its neighbors are stored in cyclic order.
+Other layouts may need an additional 12 bytes per vertex. Requesting the
+original index count still checks every face and fan, but skips the quadrics
+and candidate lists. Use `Workspace::usage()` after the call for actual
+accounted capacity, including any retained scratch.
+
+A smaller memory footprint or faster run can still consume more counted
+work. The workspace charges pivot selection conservatively as a sort, then
+charges partitioning and each sorted portion separately. Each coarse
+point-to-triangle distance evaluation consumes an additional work unit. A `max_work` budget
+that fit the earlier full-sort implementation can now return
+`Error::LimitExceeded`. No partial mesh is returned. Check
+`Workspace::usage().work` on representative inputs when setting limits.
+
+### Checking contacts on concave parts
+
+Enable the optional `intersection-guard` feature, then call
+`simplify_closed_guarded` with the same arguments as `simplify_closed`.
+An input with a crossing, a coplanar overlap or a touch beyond the shared
+indexed edge or vertex returns `Error::InvalidTopology`. This includes
+touching shells with distinct indices. The check runs even at the original
+triangle count. STL triangle soup needs explicit indexing first. Decide
+which positions really belong together before welding.
+
+From a local copy, run `cargo test -p meshoptimizer-rs --features intersection-guard --test closed`.
+In a separate project, point the dependency at this checkout and enable
+`features = ["intersection-guard"]`.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# {
+use meshoptimizer_rs::{simplify_closed_guarded, Positions, SimplifySettings, Workspace};
+
+// An octahedron with one shared index per corner.
+let xyz = [[1.,0.,0.], [0.,1.,0.], [-1.,0.,0.], [0.,-1.,0.], [0.,0.,1.], [0.,0.,-1.]];
+let faces = [4,0,1, 4,1,2, 4,2,3, 4,3,0, 5,1,0, 5,2,1, 5,3,2, 5,0,3];
+let positions = Positions::from_packed(&xyz);
+let settings = SimplifySettings {
+    target_index_count: 6 * 3, target_error: 1.0, options: Default::default(),
+};
+let mut ws = Workspace::default();
+let reduced = simplify_closed_guarded(&faces, positions, settings, &mut ws)?;
+assert_eq!(reduced.report.index_count, reduced.indices.len());
+println!("{} triangles, {:?}", reduced.indices.len() / 3, reduced.report.stop);
+# }
+# Ok::<(), meshoptimizer_rs::Error>(())
+```
+
+For a validation-only pass set `target_index_count` to `faces.len()`. A
+successful result at a smaller target can contain more triangles than
+requested. Inspect `report.stop` and measure the output against the source
+with `measure_lod_quality` before assigning it to an LOD.
+
+Each proposed replacement is checked against the live surface and the
+other replacements around the collapsing vertex. On a clean surface,
+a flat patch can sometimes reuse the input check. Orientation predicates
+must prove the new triangle lies entirely within its old triangle and
+the two incident triangles removed with the edge. An outside face can
+only touch that patch along an already shared vertex or edge. This skips
+the external tree search for that triangle. It still checks all pairs
+of replacements, including pairs in different batches.
+
+A displacement off the plane, however small, rules out this shortcut.
+A fan around a removable vertex can use it even when freezing contacts.
+Any original face involved in a contact has all its vertices pinned.
+For the other triangles, up to eight faces share a traversal of the
+bounding volume hierarchy. The tree can dismiss the whole batch when
+its combined box misses a node. Each face keeps its own bounds and three
+projected edge equations in fixed stack space. An edge can reject a pair
+only when the separation exceeds its rounding error bound. Uncertain
+signs and touching edges still go through the full contact test.
+
+For triangles on different planes with no shared index, the guard compares
+the intervals they occupy on the line where the planes meet. A single
+common endpoint counts as contact. The comparison uses orientation signs
+and avoids rounding intersection points. Faces sharing just one vertex
+are checked for a common ray from that vertex. Coplanar faces use a
+nondegenerate planar projection. The optional `robust` dependency supplies
+adaptive orientation predicates and works without `std`.
+
+On x86-64 the guard adds about 76 bytes per input triangle to the
+`simplify_closed` estimate for live faces, bounds, tree nodes and indices.
+Validation at the original triangle count also needs this storage.
+Overlapping bounds or high vertex valence can make the extra work
+substantial. Work counts include shared tree visits, individual bounds
+checks and candidate pairs. Remeasure `Workspace::usage()` before reusing
+an exact limit from an earlier implementation.
+
+This tests triangle contacts at discrete steps. It does not preserve
+wall thickness, feature dimensions, clearance or the swept region. For
+manufacturing, independently validate critical dimensions and shell
+containment before using a simplified part.
+
+### Protecting dimensions and existing contacts
+
+Use `simplify_solid` with the same feature. Start with `SolidOptions::default()` for the strict contact policy. Add only the constraints that matter for the part. All settings below use the original vertex indices and coordinate units.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# {
+use meshoptimizer_rs::{simplify_solid, Positions, SimplifySettings, SolidOptions, Workspace};
+
+let points = [[1.,0.,0.], [0.,1.,0.], [-1.,0.,0.], [0.,-1.,0.], [0.,0.,1.], [0.,0.,-1.]];
+let faces = [4,0,1, 4,1,2, 4,2,3, 4,3,0, 5,1,0, 5,2,1, 5,3,2, 5,0,3];
+let options = SolidOptions {
+    max_volume_change: Some(0.01),
+    max_displacement: Some(0.25),
+    locked_vertices: &faces[..3],
+    ..Default::default()
+};
+let settings = SimplifySettings {
+    target_index_count: 18, target_error: 1.0, options: Default::default(),
+};
+let out = simplify_solid(&faces, Positions::from_packed(&points), settings,
+                         options, &mut Workspace::default())?;
+// The first possible contraction would remove half this shell's volume.
+assert_eq!(out.indices, faces);
+# }
+# Ok::<(), meshoptimizer_rs::Error>(())
+```
+
+| What needs protection | How the constraint works |
+|---|---|
+| Volume of each connected shell | `max_volume_change: Some(0.01)` gives each shell a separate 1% budget. Each accepted collapse spends the absolute change in its oriented volume. Opposing edits cannot refund that budget. |
+| Thin walls and mating faces | Supply every corner of both wall faces in `locked_vertices`. The reducer keeps those indexed triangles and their coordinates fixed. Selecting just one corner leaves the other two free to move. |
+| Local dimensions elsewhere | `max_displacement` caps the cumulative distance an original vertex travels along its contraction chain. A value of 0.25 means 0.25 mm only for input in millimetres. Long edges on flat regions may be retained too. |
+| Known contacts in the source | `freeze_intersections: true` pins the corners of both faces of each initial contact. All other replacements still undergo contact checks. A clean component can simplify while another remains fixed. |
+
+With `freeze_intersections`, the initial tree search checks unordered
+pairs and pins both faces of each contact. When the number of hits
+reaches the number of input triangles, the search switches to finding
+one partner per face. This avoids enumerating all pairs of coincident
+shells. Both searches share the same work budget.
+
+Every finite `f32` coordinate contributes exact signed products to exponent bins before the volume sum is converted to `f64` for budgeting. Intersecting shells use algebraic volume. A shell with zero algebraic volume has zero volume budget. Unused positions get no shell budget.
+
+Freezing retains existing overlaps. It cannot repair an open or non-manifold input. Run the strict check at the original index count first if you need to distinguish clean inputs. For production parts, inspect the returned count, sampled surface error and critical dimensions against the original. A low volume drift alone can miss a local dent. The movement cap applies to vertices, and there is no automatic wall detector or guaranteed minimum clearance.
+
+With a volume or travel cap, candidate ranking estimates how much of the
+remaining allowance each collapse direction would spend. The final checks
+still enforce both caps. With original vertices as the only possible output
+positions, a short travel limit can make a very small target impossible.
+Check `report.stop` and `report.index_count` before using the result.
+
+#### Compare manufacturing settings offline
+
+Generate an interactive comparison with the
+[manufacturing playground](../examples/manufacturing_playground.rs).
+
+```sh
+cargo run --release --locked -p meshoptimizer-rs --features intersection-guard --example manufacturing_playground > bushing.html
+```
+
+Open `bushing.html` in a browser with JavaScript enabled. The file contains
+all geometry, measurements and rendering code. It works offline without a server.
+The example revolves a flanged bushing profile, runs the Rust simplifier for
+36 combinations of target count, volume budget and probe protection, and audits
+each output for intersections. Drag either model to rotate both views.
+
+Try a 10% face target and switch the volume budget off. Toggle the clearance
+and wall protections to compare the readings, then tighten the volume budget
+and check how many faces could be removed. The budget limits accumulated
+absolute changes while the table shows net volume change. The blue segment
+measures an opening along an off-center chord. The orange segment samples
+the adjacent wall. These readings apply to one line through this part.
+
+#### Measure wall thickness and clearance
+
+Run the [hollow tube example](../examples/solid_probes.rs) in this checkout.
+
+```sh
+cargo run -p meshoptimizer-rs --features intersection-guard --example solid_probes
+```
+
+To survey an outward-wound, intersection-free part, call
+`suggest_span_probes(indices, positions, SpanKind::Wall, 2.0, 32, &mut workspace)`.
+This samples up to 32 faces, returning probes that cross at most 2 input units
+of material. Use `SpanKind::Clearance` to search for narrow air gaps. Inspect
+the returned probes with `measure_spans` and choose which ones to protect.
+Pinning every sample can leave little room for simplification.
+
+The search spaces samples evenly in face order. Each sample follows a
+coordinate axis through the interior of a face. It checks up to two full
+triangle scans, discards uncertain crossings and confirms the two witness
+faces after rounding the origin to f32. An empty result means no qualifying
+sample was found. Oblique walls, unsampled features and spans narrower than
+a representable midpoint can be missed. These widths describe the selected
+line, which may be longer than the shortest distance between the faces.
+
+Place a `SpanProbe` inside material for thickness or inside an opening for
+clearance. Its axis selects X, Y or Z in input coordinates. The example uses
+three origins along the same X line. They sample two walls of width 0.03125
+and an opening of width 1.9375. `measure_spans` returns the two face numbers,
+the distance in each direction and the kind inferred from outward winding.
+Use points away from edges, tangencies and the surfaces themselves.
+
+Pass those probes to `simplify_solid_with_probes` to pin the witness faces
+and reject triangles that enter the measured intervals. Measure again on
+the returned indices, as face numbers can change. Protection applies along
+these lines only. Add more probes at critical ribs or narrow sections, or
+lock entire faces where a larger area must stay fixed. Each probe adds a
+scan of the input and extra work on replacement triangles.
+
+#### Audit and repair existing intersections
+
+Call `repair_closed_intersections(indices, positions, 0, 0.0, &mut workspace)`
+to count overlapping face pairs without editing. A positive flip count
+allows local diagonal changes on the affected patches. Supply a separate
+absolute volume budget in cubic input units, summed over all flips. A zero
+volume budget permits only changes with zero volume cost.
+
+Check `flips`, `volume_change_bound` and `remaining_pairs`. The operation
+can return partial progress, especially on intersecting shells. It keeps
+vertex positions and the number of faces, but triangle corners can change.
+Remap corner attributes as needed and measure critical features on the
+repaired mesh. A later `simplify_solid` call uses the repaired mesh as its
+reference. If contacts remain, either repair the part elsewhere or explicitly
+freeze those regions before simplifying. Open and non-manifold inputs need
+topology repair first.
+
+When both faces already have every possible diagonal, a small vertex move
+may clear the intersection. Run the [two-shell example](../examples/repair_contacts.rs).
+
+```sh
+cargo run -p meshoptimizer-rs --features intersection-guard --example repair_contacts
+```
+
+`repair_closed_with_relocation` first tries the allowed flips. It then
+searches the remaining affected faces using `RelocationOptions`. All limits
+default to zero. Set `max_moves` and `max_displacement` in addition to
+`volume_budget`, which is shared by the two passes. The volume bound sums
+absolute swept tetrahedron volumes with upward rounding. The example moves
+one vertex by 0.03125 input units and clears three intersecting pairs.
+Set `locked_vertices` to exclude a vertex from motion and from flipped patches.
+
+For each eligible vertex the search tries up to eight distances toward
+the neighboring vertex average and in both directions along the local
+normal. It limits travel to half the shortest incident edge and the
+specified displacement cap. Every accepted move keeps face orientation
+and clears all contacts on its incident triangles. Later moves cannot
+change those triangles again. Each trial can scan the entire surface.
+Use workspace limits to bound the work on dense or heavily intersecting parts.
+
+Inspect `out.moved_vertices`, `out.max_displacement`,
+`out.repair.volume_change_bound` and `out.repair.remaining_pairs`.
+Use `Positions::from_packed(&out.positions)` together with
+`&out.repair.indices` for subsequent operations. The returned mesh may be
+only partially repaired. Contact checks describe the final surface.
+They do not check continuous motion, containment of one shell inside
+another or manufacturing tolerances. Recheck critical walls and gaps
+before using the edited geometry.
+
+The contact guard updates the live bounds after each contraction. Shell, pin
+and motion data count toward workspace limits. `report.rejected_geometry`
+includes attempts blocked by these constraints. A valid mesh can stop above
+target with `ClosedStop::TopologyOrGeometry`. Exhausting a workspace limit
+returns `Error::LimitExceeded` without partial output.
+
+### Star-shaped shells
+
+For a simple star-shaped shell with a known interior point, opt into
+[`simplify_closed_with_kernel`](crate::simplify_closed_with_kernel). Pass
+the point as the third argument, before the settings and workspace.
+Every oriented triangle must face consistently toward or away from
+this point. A centroid can lie outside this region on a concave shape.
+Invalid or numerically ambiguous input returns `Error::InvalidParameter`.
+The ordinary closed path remains available for more general shapes.
+
+The additional check keeps changed faces from turning edge-on or
+flipping when viewed from the point. Each input and proposed face
+tested costs one extra work unit and no additional heap allocation.
+This can prevent reaching the target. Continue to validate contacts
+separately, especially for multiple shells or previously intersecting data.
+
 ## Per-mesh LOD chain
 
 ```text
@@ -638,7 +971,7 @@ file to open; it is not a remote directory reader. The same input always produce
 the same bytes. `write_generic` and `decode_page_generic` select `u16` or `u32`
 indices. Errors are typed (`Invalid`, `Unsupported`, `Limit`, `Allocation`,
 `Codec`). The wire layout, limits and compatibility policy are in
-[DAG_FORMAT.md](https://github.com/Tavrin/meshoptimizer-rs/blob/v0.2.17/docs/DAG_FORMAT.md).
+[DAG_FORMAT.md](https://github.com/Tavrin/meshoptimizer-rs/blob/main/docs/DAG_FORMAT.md).
 
 ## Parallel vertex codec and spatial meshlets for one large mesh
 
@@ -810,6 +1143,313 @@ reason. `sanitize_into` writes to a caller buffer of at least
 `sanitize_bound(indices.len())` indices and leaves it unchanged on any error.
 Sanitation does not weld vertices, fill holes or fix orientation; the result is
 not guaranteed to be manifold or closed.
+
+### Closing uneven scan boundaries
+
+Enable `intersection-guard` to close a scan with noisy boundaries. Use this
+when **every** opening is an acquisition gap. A pipe or mounting hole may be
+intentional. The caller must distinguish these cases.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# fn close(indices: &[u32], points: &[[f32; 3]]) -> Result<Vec<u32>, meshoptimizer_rs::Error> {
+use meshoptimizer_rs::{close_scan_holes, Positions, Workspace};
+let mut work = Workspace::default();
+let solid = close_scan_holes(indices, Positions::from_packed(points), 32, 0.05, &mut work)?;
+assert_eq!(&solid.indices[..indices.len()], indices);
+# Ok(solid.indices)
+# }
+```
+
+Here each loop may have up to 32 edges. Every vertex must lie within 5%
+of the loop's largest axis extent from the plane through the lowest-index
+vertex perpendicular to the loop's area normal. Positive tolerances use
+`f64` distances. At zero tolerance, adaptive orientation predicates check
+exact coplanarity of the stored positions. The dominant-axis projection
+must be simple. Projection and ear clipping still use `f64`.
+
+The function appends triangles without moving vertices and checks the
+entire result using the topology and contact tests of
+`simplify_closed_guarded`. Both stages consume one workspace budget.
+Work counts accumulate across stages. Boundary scratch is released before
+validation, while the returned indices and report remain charged. A cap
+is a triangulation of the boundary. It cannot infer missing detail.
+
+Use `fill_holes` first to inspect loops individually. It retains its strict
+planarity tolerance and can return partial results. `close_scan_holes`
+returns `Error::InvalidTopology` for a remaining opening, invalid topology
+or contact, including a new cap that cuts through another shell.
+
+### Reconstructing non-manifold scans
+
+Use `reconstruct_scan` when you can sacrifice damaged faces and close **all**
+openings. Keep the source for inspection. Run the
+[example](../examples/reconstruct_scan.rs) with
+`cargo run --features intersection-guard --example reconstruct_scan`.
+It cuts two touching tips back to separate square openings and caps both.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# fn repair(indices: &[u32], points: &[[f32;3]]) -> Result<(), meshoptimizer_rs::Error> {
+use meshoptimizer_rs::{reconstruct_scan, Positions, ScanRepairOptions, Workspace};
+let policy = ScanRepairOptions {
+    max_removed_faces: indices.len() / 3 / 50, // up to 2% of source faces
+    max_passes: 1,
+    max_isolated_triangles: 0,
+    max_hole_edges: 40,
+    max_relative_deviation: 0.05,
+};
+let mesh = reconstruct_scan(indices, Positions::from_packed(points), policy,
+                            &mut Workspace::default())?;
+let kept = indices.len() / 3 - mesh.removed_faces.len();
+let (survivors, caps) = mesh.indices.split_at(kept * 3);
+# let _ = (survivors, caps);
+# Ok(())
+# }
+```
+
+1. Equal index triples cancel in opposite-winding pairs. A remaining
+   majority keeps its first triangle. Identical coordinates with different
+   indices remain distinct. Weld deliberately if your source needs it.
+2. Each pass removes one ring of triangles at disconnected vertex fans
+   and both ends of overused or inconsistently wound edges. Once those
+   are clear, the next pass checks both interior and boundary fans for
+   overlaps beyond a shared edge or point. This check compares pairs of
+   faces in each fan once per reconstruction. High-valence vertices can
+   consume more of the work budget. Try `orient_faces` first on a mesh
+   with winding errors. The removal limit
+   includes copies. After trimming, one extra pass can discard isolated
+   single triangles whose only cap would be a coincident copy. This pass
+   consumes both limits. By default every original component connected by
+   shared indices must keep a face. If the source also contains detached
+   single triangles, `max_isolated_triangles` permits removing up to that
+   many. `isolated_triangles` reports their count. A sheet attached at a single vertex can disappear within it.
+3. The projected closure above runs first. If that fails topology checks,
+   a second triangulation minimizes 3D triangle area over candidate splits.
+   It avoids existing diagonals and checks candidate triangles against
+   surviving faces and earlier caps. This can handle loops whose projections
+   cross. Plane deviation and edge limits still apply. The plan is accepted
+   only if the entire output passes closed topology and contact checks.
+   Some boundaries have no acceptable triangulation under this search.
+4. Vertex indices stay unchanged. Filter original per-face or per-corner
+   data by the sorted zero-based `removed_faces`. Supply cap attributes
+   separately. Each report entry in `caps` contributes `edges - 2` triangles.
+
+All stages share one workspace budget. The fallback uses quadratic storage
+and up to cubic candidate splits per loop, plus nearby triangle tests.
+Set small opening limits for local repairs. Invalid topology, exhausted
+limits and numerical failures never return a partial mesh. Closure alone
+does not certify wall thickness, volume or the shape of missing detail.
+Inspect the removed faces and caps before measuring or simplifying.
+
+### Recovering scan detail
+
+Use `reconstruct_scan_with_detail` to recover source faces and measure
+what changed. If two shells touch at a single tip, removing the triangles
+around that tip can close the shells at the cost of truncating both.
+The [example](../examples/reconstruct_scan.rs) puts four original triangles
+back on one shell. Reattaching the second tip would recreate the pinch.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# fn recover(indices: &[u32], points: &[[f32; 3]], policy: meshoptimizer_rs::ScanRepairOptions,
+#            tolerance: f64) -> Result<Option<meshoptimizer_rs::ReconstructedScan>, meshoptimizer_rs::Error> {
+use meshoptimizer_rs::{
+    analyze_mesh, reconstruct_scan_with_detail, AnalyzeOptions, LodQualityOptions, Positions,
+    Workspace,
+};
+
+let pos = Positions::from_packed(points);
+let mut ws = Workspace::default();
+let mut sampling = LodQualityOptions::default();
+// Example for points in millimeters. Choose a density for your feature size.
+sampling.samples_per_unit_area = 16.;
+let fit = reconstruct_scan_with_detail(indices, pos, policy, &sampling, &mut ws)?;
+// This example expects a single connected surface.
+let shape = analyze_mesh(&fit.mesh.indices, pos, AnalyzeOptions::EMPTY, &mut ws)?;
+if shape.components == 1 && fit.sampled_max() <= tolerance {
+    return Ok(Some(fit.mesh));
+}
+Ok(None)
+# }
+```
+
+Both repairs start with the same validated `reconstruct_scan` result and
+face removal allowance. Detail recovery visits each opening, reattaches
+original triangles along reversed boundary edges, and checks closure with
+the other holes sealed. If a patch fails, it retries shorter prefixes or
+keeps the previous cap. Trials visit source faces in forward and reverse
+order. A later pass may favor a different patch. The returned mesh lists
+the final removals in source order. The original component, isolated face
+and cap limits still apply. The method uses existing positions.
+
+- Trimming can split one connected input into multiple closed shells.
+  Check `components` and `smallest_component` with `analyze_mesh`. Set the
+  expected count for your part, including intentional inner shells. Check
+  connectivity again if your pipeline requires a single connected surface.
+- `baseline` and `quality` use the same samples as `measure_lod_quality`.
+  The source-to-output maximum can reveal a cut-off tip. The reverse
+  direction catches a cap spanning a gap far from the source. Neither
+  maximum nor the combined root mean square (RMS) can increase.
+- `centroid_max` checks the middle of every triangle in both directions
+  and cannot exceed `baseline_centroid_max`. This check also runs at zero
+  density. A single ordinary sample on a small triangle can land very
+  close to an edge. `sampled_max()` takes the larger of the ordinary and
+  centroid maxima. All distances use input units.
+- Use enough samples per square unit to probe triangle interiors. Review
+  critical dimensions separately. Sampled distances can miss thin features.
+  They describe the reconstruction before simplification. Recheck the
+  reduced mesh against the original input if your pipeline simplifies it.
+- This is an offline operation. Multiple fits can coexist in memory and
+  each affected opening may require multiple full validation passes.
+  Candidate contact checks can visit every retained triangle. Trials
+  share `Workspace` limits and resource failures return an error.
+
+### Preserving scan connectivity and dimensions
+
+Use `reconstruct_scan_preserving` when you know which dimensions must
+survive. The [runnable example](../examples/reconstruct_scan.rs) compares
+two possible interpretations of the same point contact. The detail pass
+keeps the pieces separate. The constrained pass explicitly permits a
+local bridge and checks that the reconstructed part has one shell.
+
+```sh
+cargo run --locked --features intersection-guard --example reconstruct_scan
+```
+
+For a scanned part measured in millimeters, this function keeps all three
+axis extents and an indexed datum, and checks a wall at a known location.
+Replace the probe location, width interval, sampling density, edge allowance
+and distance tolerance with measurements appropriate for the part.
+
+```rust
+# #[cfg(feature = "intersection-guard")]
+# fn preserve(indices: &[u32], points: &[[f32; 3]], options: meshoptimizer_rs::ScanRepairOptions,
+#             datum: u32) -> Result<meshoptimizer_rs::PreservedScan, meshoptimizer_rs::Error> {
+use meshoptimizer_rs::{
+    reconstruct_scan_preserving, LodQualityOptions, Positions, ScanConstraints,
+    ScanSpan, SpanKind, SpanProbe, Workspace,
+};
+let mut sampling = LodQualityOptions::default();
+sampling.samples_per_unit_area = 16.;
+let wall = ScanSpan {
+    probe: SpanProbe { origin: [4.1, 2.3, 0.6], axis: 2 },
+    kind: SpanKind::Wall,
+    min_width: 1.15,
+    max_width: 1.25,
+};
+let limits = ScanConstraints {
+    directions: &[[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+    required_vertices: &[datum],
+    spans: &[wall],
+    max_edge_length: 0.75,
+    max_sampled_distance: Some(0.1),
+    ..Default::default()
+};
+reconstruct_scan_preserving(
+    indices, Positions::from_packed(points), options, &sampling, limits,
+    &mut Workspace::default(),
+)
+# }
+```
+
+**Choose what must stay connected.** The algorithm starts from
+`reconstruct_scan_with_detail`. After cancellation of opposite-winding
+duplicates, faces that share a vertex index belong to the same input
+component. The output must keep each component together and keep different
+components separate. The initial isolated triangle allowance still applies.
+If two independent parts share one vertex index, split their indices before
+requesting connectivity. All operations keep original positions.
+
+**Limit new geometry.** By default the constrained pass adds no new edges.
+A positive `max_edge_length` permits two edits. Nearby shells along a trimmed
+region can lose a triangle each and gain a six-triangle bridge. A missing
+support point can replace one face with three. Every new connecting edge
+and spoke must fit the limit. The earlier trimming and capping steps use
+`ScanRepairOptions`. Both the original trim and final removal list must fit
+the face budget. Inspect bridges for changes to material and internal voids.
+The search is greedy and can refuse a part with a feasible alternative.
+
+**Select reliable dimensions.** Each direction keeps the lowest and
+highest projections of the indexed input, including outliers. A tied live
+vertex suffices. Use `required_vertices` for a specific source index.
+Points referenced only by canceled triangles are excluded from insertion
+by default. Set `allow_canceled_points` only for trusted data. Reinsertion
+then requires two surviving neighbors on a single component and an
+adjacent face. A detached extreme can cause the requested repair to fail.
+
+**Keep the extents during reduction.** Pass `&result.landmarks` to
+`SolidOptions::locked_vertices` in `simplify_solid`. The list includes
+both ends of each requested direction and all explicitly required
+vertices. It is sorted and deduplicated. For local wall and clearance
+checks, also pass the same probes to `simplify_solid_with_probes`.
+
+**Check local thickness too.** With outward winding, place a `SpanProbe`
+strictly inside material for `SpanKind::Wall` or inside air for
+`SpanKind::Clearance`. The final surface must satisfy both the requested
+kind and the inclusive width interval. Unbracketed and ambiguous probes
+fail. A sparse set of probe lines can miss defects elsewhere. Recheck
+widths and dimensions after further processing or use
+[protected simplification](#protecting-dimensions-and-existing-contacts).
+
+**Review the result.** `before` and `quality` compare each reconstruction
+to the source. A bridge can increase surface error. Set
+`max_sampled_distance` to reject excessive sampled deviation, including
+triangle centers. This is a sampled bound. Shape changes between samples
+remain possible. The first `indices.len() / 3 - result.removed_faces.len()`
+triangles of `result.indices` are the retained source faces in input order,
+where `indices` is the input. Supply attributes for the remaining triangles.
+Searches across many damaged faces can be expensive. All stages share
+one workspace budget and return an error on exhaustion.
+
+### Repairing fragments of one object
+
+Use `reconstruct_fragmented_scan` for fragments that belong to **one known
+object**. It accepts the same arguments as `reconstruct_scan_preserving`.
+The [scan example](../examples/reconstruct_scan.rs) shows how a detached
+triangle can carry the only sample of the original tip. For an assembly
+or a scan containing debris, use `reconstruct_scan_preserving` to keep
+separate components apart.
+
+1. Choose a positive `max_edge_length` in the same units as the positions.
+   Use outward winding. Request the measured directions or trusted vertex
+   indices in `ScanConstraints`. Check known walls and gaps with `spans`.
+2. Budget the maximum number of removed faces, isolated triangles and
+   trimming passes in `ScanRepairOptions`. A discarded isolated triangle
+   still counts against both face allowances when a requested point on it
+   is restored. The point must be near a single shell. A successful patch
+   reuses the original point and subdivides a retained triangle. Request
+   at most one point from each discarded isolated triangle. If trimming
+   removed a tip and all its neighbors, the search needs two corners of
+   one outward-facing triangle reachable along at most two original edges.
+   Each edge must fit the limit. Restored points cannot extend the search.
+3. Inspect the generated faces after the retained prefix. Joining open
+   boundaries can fill a clearance or add material. Check the component
+   count with `analyze_mesh` and review `removed_faces`. The `bridges`
+   count covers closed-shell bridges only. It excludes open boundary joins.
+4. Use `max_sampled_distance` for a sampled deviation limit and carry
+   `landmarks` into `simplify_solid`. Matching all requested widths still
+   leaves the geometry between those measurements unconstrained.
+
+The fallback searches for contacts on the open surface before closing it.
+It shares the caller's workspace limits with the original repair attempt.
+The final surface must pass closed topology, contact and requested dimension
+checks. Ambiguous patches can still return `Error::InvalidTopology`.
+
+**What the checks cover.** A local trial used four resolutions of the
+Stanford Bunny, two drill shaft scans and the already closed Armadillo.
+All seven produced one closed shell and preserved both endpoints of 13
+directions (axes, face diagonals and body diagonals). The two drills needed
+fragment mode. The test allowed up to 20% face removal and two isolated
+triangles, used per-scan cap tolerances and set the edge limit to 15% of
+the source diagonal. These are test settings. Choose limits from the part
+and its known clearances.
+
+On the ZIP drill scan the repair retained 1,102 of 1,288 original triangles
+and generated 432. A subsequent reduction with locked landmarks and a 1%
+volume budget stopped at 1,182 triangles against a target of 322. Check
+the actual output count and inspect the surface even when every requested
+measurement matches.
 
 ### Tolerance welding, orientation and small holes
 
@@ -1322,9 +1962,11 @@ by 0.001 to 0.22, so the helper does not include it. The 12 directions are
 spread over the hemisphere, so the numbers compare methods; they are not a
 quality guarantee.
 
+## 16-bit vertex indices
 
-Existing names retain their exact u32 signatures. Add `_generic` to any
-index-processing function or width-aware method name to select an index width.
+Existing names retain their exact u32 signatures. Use the `_generic` variants
+of index-processing functions to select an index width. All three closed
+simplification functions take `u32` indices only.
 These additions accept a sealed `Index` element type: `u16` or
 `u32`. The width-aware input and result structs have a `Generic` suffix,
 for example `MeshletsGeneric<u16>` and `LodQualityMeshGeneric`. Original
@@ -1352,7 +1994,17 @@ Caller-buffer tails are preserved. A failed narrowing conversion leaves its
 index destination unchanged; mutable vertex data follows each operation's
 existing partial-mutation contract. Byte-oriented index decoders retain their
 explicit element-width argument and check two-byte output for overflow.
+
 ## Character LODs
+
+Run `cargo run --example character_lods` for a
+[generated skinned patch](https://github.com/Tavrin/meshoptimizer-rs/blob/main/examples/character_lods.rs)
+using the 0.2.20 API. It locks both sides of a UV and material seam, compares a
+UV-aware candidate with the character metric on four poses, and compacts each
+level with a single remap for vertices, indices and sparse expression deltas.
+A fifth pose tests exact corner reconstruction and sampled surface deviation.
+The original stays available even if a candidate misses the example's size
+or quality thresholds. Those thresholds apply only to the generated patch.
 
 `simplify_character` and `build_character_lod_chain` are opt-in extensions
 not in C++ meshoptimizer. Existing simplification entry points are unchanged.

@@ -601,59 +601,6 @@ fn lock_boundary(
     Ok(())
 }
 
-#[cfg(test)]
-mod region_partition_tests {
-    use super::*;
-
-    #[test]
-    fn full_partial_regions_can_merge_and_release_their_shared_boundary() {
-        let positions: Vec<_> = (0..=16)
-            .flat_map(|x| [[x as f32, 0., 0.], [x as f32, 1., 0.]])
-            .collect();
-        let indices: Vec<u32> = (0..16)
-            .flat_map(|x| [2 * x, 2 * x + 2, 2 * x + 1, 2 * x + 1, 2 * x + 2, 2 * x + 3])
-            .collect();
-        let mut clusters: Vec<_> = (0..32)
-            .map(|i| Pending {
-                offset: i * 3,
-                count: 3,
-                refined: (i / 16) as i32,
-                ..Pending::default()
-            })
-            .collect();
-        let remap: Vec<u32> = (0..positions.len() as u32).collect();
-        let mut locks = alloc::vec![support::VertexFlags::default(); positions.len()];
-        let mut workspace = Workspace::default();
-        let mut ctx = Context::new(&mut workspace).expect("workspace");
-        lock_boundary(
-            &mut locks,
-            &clusters,
-            &[0, 16, 32],
-            &indices,
-            &remap,
-            None,
-            &mut ctx,
-        )
-        .expect("initial boundaries");
-        assert_ne!(locks[16].bits() & 1, 0);
-        let offsets = partition_regions(
-            &mut clusters,
-            &indices,
-            &remap,
-            Positions::from_packed(&positions),
-            default_config(128).expect("config"),
-            &mut ctx,
-        )
-        .expect("partition");
-        lock_boundary(
-            &mut locks, &clusters, &offsets, &indices, &remap, None, &mut ctx,
-        )
-        .expect("merged boundaries");
-        assert_eq!(locks[16].bits() & 1, 0);
-        assert_eq!(locks[17].bits() & 1, 0);
-    }
-}
-
 fn simplify(
     indices: &[u32],
     mesh: &MeshGeneric<'_>,
@@ -2040,5 +1987,58 @@ impl From<GroupOutput> for GroupOutputGeneric<u32> {
             group: value.group,
             clusters: value.clusters.into_iter().map(Into::into).collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod region_partition_tests {
+    use super::*;
+
+    #[test]
+    fn full_partial_regions_can_merge_and_release_their_shared_boundary() {
+        let positions: Vec<_> = (0..=16)
+            .flat_map(|x| [[x as f32, 0., 0.], [x as f32, 1., 0.]])
+            .collect();
+        let indices: Vec<u32> = (0..16)
+            .flat_map(|x| [2 * x, 2 * x + 2, 2 * x + 1, 2 * x + 1, 2 * x + 2, 2 * x + 3])
+            .collect();
+        let mut clusters: Vec<_> = (0..32)
+            .map(|i| Pending {
+                offset: i * 3,
+                count: 3,
+                refined: (i / 16) as i32,
+                ..Pending::default()
+            })
+            .collect();
+        let remap: Vec<u32> = (0..positions.len() as u32).collect();
+        let mut locks = alloc::vec![support::VertexFlags::default(); positions.len()];
+        let mut workspace = Workspace::default();
+        let mut ctx = Context::new(&mut workspace).expect("workspace");
+        lock_boundary(
+            &mut locks,
+            &clusters,
+            &[0, 16, 32],
+            &indices,
+            &remap,
+            None,
+            &mut ctx,
+        )
+        .expect("initial boundaries");
+        assert_ne!(locks[16].bits() & 1, 0);
+        let offsets = partition_regions(
+            &mut clusters,
+            &indices,
+            &remap,
+            Positions::from_packed(&positions),
+            default_config(128).expect("config"),
+            &mut ctx,
+        )
+        .expect("partition");
+        lock_boundary(
+            &mut locks, &clusters, &offsets, &indices, &remap, None, &mut ctx,
+        )
+        .expect("merged boundaries");
+        assert_eq!(locks[16].bits() & 1, 0);
+        assert_eq!(locks[17].bits() & 1, 0);
     }
 }

@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/solid-guards']
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,6 +28,10 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
       - run: cargo test --locked --all-features
+      - run: cargo run --locked --features intersection-guard --example solid_probes
+      - run: cargo run --locked --features intersection-guard --example repair_contacts
+      - run: cargo run --locked --features intersection-guard --example manufacturing_playground > bushing.html
+      - run: cargo test --locked --no-default-features --features intersection-guard --test manufacturing --test dimensions
       - run: cargo test --locked --no-default-features
       - run: cargo build --locked --no-default-features
 
@@ -50,6 +58,8 @@ jobs:
       - run: cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Run README examples in an external crate and verify guide links
+        run: python3 parity/check-consumer.py --doc-root target/doc
       - run: cargo doc --locked --no-deps --no-default-features
         env:
           RUSTDOCFLAGS: -D warnings
