@@ -23,6 +23,7 @@ include = [
     "/docs/DAG_FORMAT.md",
     "/docs/PAGE_FORMAT.md",
     "/docs/page_decode.wgsl",
+    "/docs/page_vectors.txt",
     "/docs/VG_L5_DECISIONS.md",
     "/docs/attribute_vectors.txt",
     "/docs/attribute_page_vectors.txt",

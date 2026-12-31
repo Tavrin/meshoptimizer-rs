@@ -64,6 +64,12 @@ jobs:
       - run: cargo doc --locked --no-deps --no-default-features
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Test reference vectors from the packaged crate
+        run: |
+          cargo package --locked -p meshoptimizer-rs
+          unpacked=$(mktemp -d)
+          tar -xzf target/package/meshoptimizer-rs-*.crate --strip-components=1 -C "$unpacked"
+          cargo test --locked --manifest-path "$unpacked/Cargo.toml" --all-features --test page --test vg_attributes
 
   wasm:
     runs-on: ubuntu-latest
